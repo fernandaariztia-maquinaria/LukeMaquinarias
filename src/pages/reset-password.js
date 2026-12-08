@@ -8,6 +8,8 @@ export default function ResetPassword() {
   const router = useRouter();
   const [supabase] = useState(() => createBrowserClient());
   const [ready, setReady] = useState(false);
+  const [invite, setInvite] = useState(null);
+  const [activating, setActivating] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
@@ -15,6 +17,12 @@ export default function ResetPassword() {
   const [doneMsg, setDoneMsg] = useState("");
 
   useEffect(() => {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    if (fragment.has("invite")) {
+      setInvite(fragment.get("invite"));
+      return;
+    }
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setReady(true);
     });
@@ -26,6 +34,24 @@ export default function ResetPassword() {
 
     return () => subscription?.unsubscribe();
   }, [supabase]);
+
+  const handleActivate = async () => {
+    setActivating(true);
+    setErrorMsg("");
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({ type: "invite", token_hash: invite });
+      if (error || !data.session) {
+        setErrorMsg("El enlace no es válido o ya fue usado. Pide una nueva invitación al administrador.");
+        return;
+      }
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      setReady(true);
+    } catch {
+      setErrorMsg("No pudimos validar la invitación. Vuelve a intentarlo.");
+    } finally {
+      setActivating(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -77,6 +103,7 @@ export default function ResetPassword() {
     <>
       <Head>
         <title>Restablecer Contraseña — LukeEquipos</title>
+        <meta name="robots" content="noindex" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
       </Head>
@@ -88,9 +115,22 @@ export default function ResetPassword() {
         <div style={{ position: "absolute", width: "350px", height: "350px", background: "rgba(255, 48, 62, 0.12)", borderRadius: "50%", filter: "blur(90px)", pointerEvents: "none", zIndex: 0 }} />
 
         <div style={cardStyle}>
-          <h2 style={{ fontSize: "20px", fontWeight: 800, marginBottom: "8px", color: "white" }}>Restablecer Contraseña</h2>
+          <h2 style={{ fontSize: "20px", fontWeight: 800, marginBottom: "8px", color: "white" }}>
+            {invite === null ? "Restablecer Contraseña" : "Activar acceso a LukeEquipos"}
+          </h2>
 
-          {!ready ? (
+          {!ready && invite !== null ? (
+            <>
+              <p style={{ fontSize: "13px", color: "#94a3b8", margin: "16px 0" }}>
+                Acepta la invitación para crear tu contraseña.
+              </p>
+              <button type="button" onClick={handleActivate} disabled={activating || !invite}
+                style={{ border: 0, borderRadius: "8px", padding: "12px 20px", color: "white", background: "#08785a", fontWeight: 700 }}>
+                {activating ? "Validando invitación…" : "Aceptar invitación"}
+              </button>
+              {(errorMsg || !invite) && <p role="alert" style={{ color: "#fca5a5", fontSize: "13px" }}>{errorMsg || "El enlace está incompleto."}</p>}
+            </>
+          ) : !ready ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "12px", padding: "16px 0" }}>
               <Loader2 className="animate-spin" size={28} style={{ color: "#ff303e" }} />
               <p style={{ fontSize: "13px", color: "#94a3b8" }}>Validando el link de recuperación…</p>

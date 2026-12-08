@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Head from "next/head";
 import { Lock, Loader2, Key, Mail } from "lucide-react";
+import { PASSWORD_RESET_URL } from "../../../lib/auth-return-url";
 import { createBrowserClient } from "../../../lib/supabase-client";
 import { ADMIN_GENERAL_EMAIL, SPENCE_PROJECT_ID, authorizedProjects } from "../../../lib/web-access";
 
@@ -222,7 +223,7 @@ export default function AdminAuthWrapper({ children }) {
     setSendingReset(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-        redirectTo: `${window.location.origin}/reset-password`
+        redirectTo: PASSWORD_RESET_URL
       });
       setForgotMsg(error ? `Error: ${error.message}` : "Si el correo está registrado, te enviamos un link para restablecer tu contraseña.");
     } catch (err) {
