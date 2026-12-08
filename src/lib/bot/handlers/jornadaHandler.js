@@ -1,5 +1,6 @@
 import { enviarMensajeWhatsApp, guardarMensajeChat, cargarHistorialGemini, notificarSupervisor } from "../services/messageService";
 import { uploadImagenStorage } from "../services/storageService";
+import { signedResourcePath } from "../../report-access-link";
 import { handleCierreFlow } from "./cierreHandler";
 import { 
   analizarIntencionHistorica, 
@@ -156,7 +157,7 @@ export async function handleJornadaFlow(ctx, res) {
         if (reporteHisto?.pdf_url) {
           const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || "https://equipos.lukeapp.cl";
           await enviarMensajeWhatsApp(jid, phoneClean, 
-            `📄 *Reporte Histórico Encontrado*\n\nHola ${personal.nombre_completo}, aquí tienes el PDF de tu jornada del día *${intencion.fecha_solicitada}*:\n👉 ${baseUrl}${reporteHisto.pdf_url}`,
+            `📄 *Reporte Histórico Encontrado*\n\nHola ${personal.nombre_completo}, aquí tienes el PDF de tu jornada del día *${intencion.fecha_solicitada}*:\n👉 ${baseUrl}${signedResourcePath(reporteHisto.pdf_url)}`,
             !!audio,
             geminiKey
           );

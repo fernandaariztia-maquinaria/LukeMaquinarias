@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
+import { fetchWithWebSession } from "../lib/supabase-client";
 import { CheckCircle, Loader2, Users, Calendar, Zap } from "lucide-react";
 
 const COLOR_FALLBACK = [
@@ -43,18 +44,16 @@ export default function PodJoin() {
     const load = async () => {
       setLoading(true);
       try {
+        const params = new URLSearchParams({ fecha, proyecto_id, vista: "directorio" });
         const [rPersonal, rProyecto] = await Promise.all([
-          fetch(`/api/personal`),
-          fetch(`/api/proyectos`),
+          fetchWithWebSession(`/api/pod/sesion?${params}`),
+          fetchWithWebSession(`/api/proyectos?vista=disponibilidad`),
         ]);
         const jPersonal = await rPersonal.json();
         const jProyecto = await rProyecto.json();
 
-        const supervisores = (jPersonal.data || []).filter(p =>
-          (p.rol === "Supervisor" || p.rol === "Jefe de Area") &&
-          p.proyecto_actual_id === proyecto_id
-        );
-        setPersonal(supervisores);
+        if (!rPersonal.ok) throw new Error(jPersonal.error);
+        setPersonal(jPersonal.data || []);
 
         const proy = (jProyecto.data || []).find(p => p.id === proyecto_id);
         setProyecto(proy);
@@ -69,7 +68,7 @@ export default function PodJoin() {
   const handleJoin = async (persona) => {
     setJoining(persona.id);
     try {
-      const r = await fetch("/api/pod/sesion", {
+      const r = await fetchWithWebSession("/api/pod/sesion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fecha, proyecto_id, personal_id: persona.id }),

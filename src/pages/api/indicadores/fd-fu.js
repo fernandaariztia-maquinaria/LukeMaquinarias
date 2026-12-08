@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, limitProjects, limitHistoricalEquipment } from "../../../lib/web-access-server";
 
 // Factor de Disponibilidad (FD) = horas disponibles / horas presentes.
 // Factor de Utilización (FU) = horas trabajadas / horas disponibles.
@@ -44,7 +45,9 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
-  const { proyecto_id, equipo_id } = req.query;
+  const access = await projectAccess(req, res, supabase, {roles: ["Administrador", "Jefe de Area"], requested: req.query.proyecto_id});
+  if (!access) return;
+  const { equipo_id } = req.query;
   const fechaRef = req.query.fecha || new Date().toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
   const numSemanas = Math.min(Math.max(parseInt(req.query.semanas, 10) || 1, 1), 4);
 
@@ -59,7 +62,7 @@ export default async function handler(req, res) {
 
   try {
     let queryEquipos = supabase.from("equipos").select("id, codigo_interno, descripcion_equipo, proyecto_actual_id");
-    if (proyecto_id) queryEquipos = queryEquipos.eq("proyecto_actual_id", proyecto_id);
+    queryEquipos = limitHistoricalEquipment(queryEquipos, access.projectIds);
     if (equipo_id) queryEquipos = queryEquipos.eq("id", equipo_id);
 
     const { data: equiposList, error: errEquipos } = await queryEquipos;
@@ -78,12 +81,8 @@ export default async function handler(req, res) {
       .gte("fecha", desde)
       .lte("fecha", hasta);
 
-    // Solo se acota por equipo_id si `equiposList` ya viene filtrado (por proyecto_id
-    // o equipo_id) — de lo contrario son todos los equipos y un .in() con cientos de
-    // UUIDs excede el largo máximo de URL que soporta PostgREST.
-    if (proyecto_id || equipo_id) {
-      queryReportes = queryReportes.in("equipo_id", equiposList.map(e => e.id));
-    }
+    queryReportes = limitProjects(queryReportes, "proyecto_registro", access.projectIds);
+    if (equipo_id) queryReportes = queryReportes.eq("equipo_id", equipo_id);
 
     const { data: reportes, error: errReportes } = await queryReportes;
     if (errReportes) throw errReportes;

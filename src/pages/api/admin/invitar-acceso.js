@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, limitProjects } from "../../../lib/web-access-server";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -6,16 +7,31 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, message: "Método no permitido" });
   }
 
-  const { personal_id, email, redirectTo } = req.body;
+  const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { roles: ["Administrador"] });
+  if (!access) return;
 
-  if (!personal_id || !email || !email.trim()) {
+  const { personal_id, email, redirectTo } = req.body || {};
+
+  if (!personal_id || typeof email !== "string" || !email.trim()) {
     return res.status(400).json({ success: false, message: "Falta personal_id o email" });
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const supabase = createAdminClient();
 
   try {
+    const lookup = supabase
+      .from("personal")
+      .select("id")
+      .eq("id", personal_id)
+      .eq("activo", true);
+    const { data: persona, error: errLookup } = await limitProjects(lookup, "proyecto_actual_id", access.projectIds).maybeSingle();
+
+    if (errLookup) throw errLookup;
+    if (!persona) {
+      return res.status(404).json({ success: false, error: "No se encontró una ficha de personal activa" });
+    }
+
     const { error: errInvite } = await supabase.auth.admin.inviteUserByEmail(cleanEmail, {
       redirectTo: redirectTo || undefined
     });
@@ -24,15 +40,18 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: errInvite.message });
     }
 
-    const { error: errUpdate } = await supabase
+    const update = supabase
       .from("personal")
       .update({ email: cleanEmail })
-      .eq("id", personal_id);
+      .eq("id", personal_id)
+      .eq("activo", true)
+      .select("id");
+    const { data: updated, error: errUpdate } = await limitProjects(update, "proyecto_actual_id", access.projectIds).maybeSingle();
 
-    if (errUpdate) {
+    if (errUpdate || !updated) {
       return res.status(500).json({
         success: false,
-        error: `La invitación se envió, pero no se pudo guardar el email en personal: ${errUpdate.message}`
+        error: "Se envió la invitación. Falta vincular el correo a una ficha de personal activa."
       });
     }
 

@@ -1,5 +1,26 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect } from "react";
 import { FileText, List, HardHat, Users, ChevronDown, ChevronUp, RefreshCw, Search, Trash2, MoreVertical } from "lucide-react";
+
+async function abrirReporte(event, reportPath, closeMenu) {
+  event.preventDefault();
+  closeMenu();
+  const url = new URL(reportPath, window.location.origin);
+  if (url.origin !== window.location.origin || !url.pathname.startsWith("/reportes/")) return;
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) return;
+  tab.opener = null;
+  try {
+    const response = await fetchWithWebSession(url.toString());
+    if (!response.ok) throw new Error("No se pudo abrir el reporte");
+    const blobUrl = URL.createObjectURL(await response.blob());
+    tab.location.replace(blobUrl);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+  } catch {
+    tab.close();
+    window.alert("No se pudo abrir el reporte");
+  }
+}
 
 function ExpandedReportList({ type, id, handleDelete }) {
   const [reports, setReports] = useState([]);
@@ -20,7 +41,7 @@ function ExpandedReportList({ type, id, handleDelete }) {
       } else {
         url.searchParams.set("operador_id", id);
       }
-      const r = await fetch(url.toString());
+      const r = await fetchWithWebSession(url.toString());
       const json = await r.json();
       setReports(json.data || []);
       setTotal(json.total || 0);
@@ -135,7 +156,7 @@ function ExpandedReportList({ type, id, handleDelete }) {
                               href={r.pdf_url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              onClick={() => setActiveSubMenuId(null)}
+                              onClick={event => abrirReporte(event, r.pdf_url, () => setActiveSubMenuId(null))}
                               style={{
                                 background: "transparent", border: "none",
                                 color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",
@@ -478,7 +499,7 @@ export default function ReportesTab({ hookProps }) {
                                   href={r.pdf_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  onClick={() => setActiveMenuId(null)}
+                                  onClick={event => abrirReporte(event, r.pdf_url, () => setActiveMenuId(null))}
                                   style={{
                                     background: "transparent", border: "none",
                                     color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",

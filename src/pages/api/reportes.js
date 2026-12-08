@@ -1,10 +1,13 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess, limitProjects, requireProjectRecord } from "../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { requested: req.method === "GET" ? req.query.proyecto_id : undefined });
+  if (!access) return;
 
   if (req.method === "GET") {
-    const { fecha, equipo_id, operador_id, proyecto_id, page = 1, limit = 20 } = req.query;
+    const { fecha, equipo_id, operador_id, page = 1, limit = 20 } = req.query;
     const pageSize = parseInt(limit) || 20;
     const from = (parseInt(page) - 1) * pageSize;
 
@@ -12,7 +15,7 @@ export default async function handler(req, res) {
       .from("reportes_diarios")
       .select(
         `*, 
-        equipos!inner(codigo_interno, descripcion_equipo, proyecto_actual_id),
+        equipos!inner(codigo_interno, descripcion_equipo), proyecto_registro,
         personal!operador_id(nombre_completo)`,
         { count: "exact" }
       )
@@ -23,13 +26,7 @@ export default async function handler(req, res) {
     if (fecha) query = query.eq("fecha", fecha);
     if (equipo_id) query = query.eq("equipo_id", equipo_id);
     if (operador_id) query = query.eq("operador_id", operador_id);
-    if (proyecto_id && proyecto_id !== "null" && proyecto_id !== "undefined") {
-      if (proyecto_id.includes(",")) {
-        query = query.in("equipos.proyecto_actual_id", proyecto_id.split(",").map(p => p.trim()).filter(Boolean));
-      } else {
-        query = query.eq("equipos.proyecto_actual_id", proyecto_id);
-      }
-    }
+    query = limitProjects(query, "proyecto_registro", access.projectIds);
 
     const { data, error, count } = await query;
     if (error) return res.status(500).json({ success: false, error: error.message });
@@ -40,6 +37,8 @@ export default async function handler(req, res) {
   if (req.method === "DELETE") {
     const { id } = req.query;
     if (!id) return res.status(400).json({ success: false, message: "Falta id del reporte" });
+
+    if (!(await requireProjectRecord(supabase, res, { table: "reportes_diarios", id, projectIds: access.projectIds, column: "proyecto_registro" }))) return;
 
     // 1. Eliminar evidencias vinculadas al reporte
     await supabase

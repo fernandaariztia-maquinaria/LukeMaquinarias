@@ -1,17 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ESTADO_CONFIG } from "../Shared/constants";
+import { fetchWithWebSession } from "../../../lib/supabase-client";
 
 // ================================================================
 // HOOKS AUXILIARES DE API (INTERNOS)
 // ================================================================
-function useApi(endpoint, deps = []) {
+function useApi(endpoint, deps = [], request = fetch) {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const fetch_ = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const r = await fetch(endpoint);
+      const r = await request(endpoint);
       const json = await r.json();
       setData(json.data || []);
     } catch (e) {
@@ -19,13 +20,13 @@ function useApi(endpoint, deps = []) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [endpoint]);
+  }, [endpoint, request]);
 
   useEffect(() => { fetch_(false); }, deps);
   return { data, loading, refresh: (silent = false) => fetch_(silent) };
 }
 
-function usePaginatedApi(endpoint, initialLimit = 15, deps = [], proyectoActivoId) {
+function usePaginatedApi(endpoint, initialLimit = 15, deps = [], proyectoActivoId, request = fetch) {
   const [data, setData] = useState([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -44,7 +45,7 @@ function usePaginatedApi(endpoint, initialLimit = 15, deps = [], proyectoActivoI
       if (proyectoActivoId) {
         url.searchParams.set("proyecto_id", proyectoActivoId);
       }
-      const r = await fetch(url.toString());
+      const r = await request(url.toString());
       const json = await r.json();
       setData(json.data || []);
       setCount(json.count || 0);
@@ -53,7 +54,7 @@ function usePaginatedApi(endpoint, initialLimit = 15, deps = [], proyectoActivoI
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [endpoint, page, search, initialLimit, proyectoActivoId]);
+  }, [endpoint, page, search, initialLimit, proyectoActivoId, request]);
 
   useEffect(() => {
     fetch_(false);
@@ -97,7 +98,7 @@ function useReportesPaginado(initialLimit = 20, deps = [], proyectoActivoId) {
       if (fecha) url.searchParams.set("fecha", fecha);
       if (proyectoActivoId) url.searchParams.set("proyecto_id", proyectoActivoId);
 
-      const r = await fetch(url.toString());
+      const r = await fetchWithWebSession(url.toString());
       const json = await r.json();
       setData(json.data || []);
       setCount(json.total || 0);
@@ -150,18 +151,19 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
   const pollRef = useRef(null);
 
   // APIs y Datos
-  const equiposCompleto = useApi(`/api/equipos${proyectoActivoId ? `?proyecto_id=${proyectoActivoId}` : ""}`, [tab, proyectoActivoId]);
-  const equiposPaginado = usePaginatedApi("/api/equipos", 15, [tab], proyectoActivoId);
-  const proyectosCompleto = useApi("/api/proyectos", [tab]);
-  const proyectosPaginado = usePaginatedApi("/api/proyectos", 15, [tab]);
-  const personalCompleto = useApi(`/api/personal${proyectoActivoId ? `?proyecto_id=${proyectoActivoId}` : ""}`, [tab, proyectoActivoId]);
-  const personalPaginado = usePaginatedApi("/api/personal", 15, [tab], proyectoActivoId);
+  const equiposCompleto = useApi(`/api/equipos${proyectoActivoId ? `?proyecto_id=${proyectoActivoId}` : ""}`, [tab, proyectoActivoId], fetchWithWebSession);
+  const equiposPaginado = usePaginatedApi("/api/equipos", 15, [tab], proyectoActivoId, fetchWithWebSession);
+  const proyectosCompleto = useApi("/api/proyectos", [tab], fetchWithWebSession);
+  const proyectosPaginado = usePaginatedApi("/api/proyectos", 15, [tab], undefined, fetchWithWebSession);
+  const personalCompleto = useApi(`/api/personal${proyectoActivoId ? `?proyecto_id=${proyectoActivoId}` : ""}`, [tab, proyectoActivoId], fetchWithWebSession);
+  const personalPaginado = usePaginatedApi("/api/personal", 15, [tab], proyectoActivoId, fetchWithWebSession);
   const reportes = useReportesPaginado(20, [tab], proyectoActivoId);
   // Jefe de Area solo ve/gestiona las solicitudes de su propio proyecto; Administrador ve todas
   const registrosProyectoFiltro = rolActual === "Jefe de Area" ? proyectoActivoId : null;
   const registros = useApi(
     `/api/registros${registrosProyectoFiltro ? `?proyecto_id=${registrosProyectoFiltro}` : ""}`,
-    [tab, registrosProyectoFiltro]
+    [tab, registrosProyectoFiltro],
+    fetchWithWebSession
   );
   const especialidades = useApi("/api/especialidades", [tab]);
 
@@ -308,7 +310,8 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
   const handleSubmit = async (endpoint, body, resetFn, refreshFn) => {
     setSaving(true);
     try {
-      const r = await fetch(endpoint, {
+      const request = ["/api/equipos", "/api/personal", "/api/proyectos", "/api/reportes"].includes(endpoint) ? fetchWithWebSession : fetch;
+      const r = await request(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -336,7 +339,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
     }
     setSaving(true);
     try {
-      const r = await fetch("/api/proyectos", {
+      const r = await fetchWithWebSession("/api/proyectos", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: editingProyectoId, ...formEditProyecto }),
@@ -373,7 +376,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
         proyecto_actual_id: formEditPersonal.proyecto_actual_id || null,
         foto_url: formEditPersonal.foto_url?.trim() || null
       };
-      const r = await fetch("/api/personal", {
+      const r = await fetchWithWebSession("/api/personal", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -403,7 +406,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
     }
     setSaving(true);
     try {
-      const r = await fetch("/api/registros", {
+      const r = await fetchWithWebSession("/api/registros", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -412,9 +415,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
           rut: editInfo.rut,
           nombre_completo: editInfo.nombre_completo,
           rol_solicitado: editInfo.rol_solicitado,
-          proyecto_actual_id: editInfo.proyecto_actual_id || null,
-          actor_rol: rolActual,
-          actor_proyecto_id: proyectoActivoId || null
+          proyecto_actual_id: editInfo.proyecto_actual_id || null
         })
       });
       const json = await r.json();
@@ -438,7 +439,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
     if (!rechazoId) return;
     setSaving(true);
     try {
-      const r = await fetch("/api/registros", {
+      const r = await fetchWithWebSession("/api/registros", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -471,7 +472,8 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
     try {
       const url = new URL(endpoint, window.location.origin);
       url.searchParams.set("id", id);
-      const r = await fetch(url.toString(), {
+      const request = ["/api/equipos", "/api/personal", "/api/proyectos", "/api/reportes"].includes(endpoint) ? fetchWithWebSession : fetch;
+      const r = await request(url.toString(), {
         method: "DELETE",
       });
       const json = await r.json();

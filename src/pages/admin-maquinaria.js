@@ -381,7 +381,7 @@ function AdminMaquinariaContent({ currentUser, setCurrentUser, onChangeUser, onS
                 <div style={{ fontSize: "10px", color: "#10b981", fontWeight: 700, letterSpacing: "0.5px", textTransform: "uppercase", marginBottom: "4px" }}>Sesión activa</div>
                 <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--color-text)", lineHeight: 1.3 }}>{currentUser.nombre_completo}</div>
                 
-                {esAdminGlobal ? (
+                {(!currentUser.proyectos_permitidos || currentUser.proyectos_permitidos.length > 1) ? (
                   <div style={{ marginTop: "8px" }}>
                     <label style={{ fontSize: "9px", color: "var(--color-text-muted)", display: "block", marginBottom: "3px", fontWeight: 600 }}>PROYECTO FILTRO:</label>
                     <select

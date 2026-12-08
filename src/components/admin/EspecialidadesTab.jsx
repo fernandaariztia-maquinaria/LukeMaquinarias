@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useMemo } from "react";
 import { Plus, Trash2, X, Tag, List, Upload, FileSpreadsheet, Check, HelpCircle, Loader2, RefreshCw, Search, Building2 } from "lucide-react";
 import FormRow from "./Shared/FormRow";
@@ -38,7 +39,7 @@ export default function EspecialidadesTab({ hookProps }) {
     if (!espId) return;
     setLoadingTareas(true);
     try {
-      const r = await fetch(`/api/admin/tareas-programadas?especialidad_id=${espId}`);
+      const r = await fetchWithWebSession(`/api/admin/tareas-programadas?especialidad_id=${espId}`);
       const json = await r.json();
       if (json.success) setTareasList(json.data || []);
     } catch (e) {
@@ -56,7 +57,7 @@ export default function EspecialidadesTab({ hookProps }) {
   const handleSyncEimiplanner = async () => {
     setSyncingEimiplanner(true);
     try {
-      const res = await fetch("/api/admin/tareas-programadas?action=sync_eimiplanner", {
+      const res = await fetchWithWebSession("/api/admin/tareas-programadas?action=sync_eimiplanner", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ projectId: "418" })
@@ -94,7 +95,7 @@ export default function EspecialidadesTab({ hookProps }) {
     }
     setSaving(true);
     try {
-      const r = await fetch("/api/admin/tareas-programadas", {
+      const r = await fetchWithWebSession("/api/admin/tareas-programadas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -124,7 +125,7 @@ export default function EspecialidadesTab({ hookProps }) {
     if (!window.confirm("¿Está seguro de desactivar esta tarea programada?")) return;
     setSaving(true);
     try {
-      const r = await fetch(`/api/admin/tareas-programadas?id=${id}`, {
+      const r = await fetchWithWebSession(`/api/admin/tareas-programadas?id=${id}`, {
         method: "DELETE"
       });
       const json = await r.json();
@@ -183,7 +184,7 @@ export default function EspecialidadesTab({ hookProps }) {
 
       if (tareas.length === 0) throw new Error("No se encontraron filas de tareas válidas para importar.");
 
-      const r = await fetch("/api/admin/tareas-programadas?bulk=true", {
+      const r = await fetchWithWebSession("/api/admin/tareas-programadas?bulk=true", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tareas })
@@ -223,7 +224,7 @@ export default function EspecialidadesTab({ hookProps }) {
     }
     setSaving(true);
     try {
-      const r = await fetch("/api/especialidades", {
+      const r = await fetchWithWebSession("/api/especialidades", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -250,7 +251,7 @@ export default function EspecialidadesTab({ hookProps }) {
 
   const handleUpdateColor = async (id, nuevoColor) => {
     try {
-      const r = await fetch("/api/especialidades", {
+      const r = await fetchWithWebSession("/api/especialidades", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, color: nuevoColor })
@@ -273,7 +274,7 @@ export default function EspecialidadesTab({ hookProps }) {
     }
     setSaving(true);
     try {
-      const r = await fetch(`/api/especialidades?id=${id}`, {
+      const r = await fetchWithWebSession(`/api/especialidades?id=${id}`, {
         method: "DELETE"
       });
       const json = await r.json();

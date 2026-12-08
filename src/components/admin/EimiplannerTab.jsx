@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Calendar,
@@ -234,7 +235,7 @@ export default function EimiplannerTab({ currentUser }) {
 
     try {
       const url = `/api/eimiplanner?refresh=${force ? "true" : "false"}`;
-      const res = await fetch(url);
+      const res = await fetchWithWebSession(url);
       const json = await res.json();
       if (json.success) {
         setData(json);

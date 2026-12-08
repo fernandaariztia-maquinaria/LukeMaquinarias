@@ -1,7 +1,8 @@
-import { asegurarEnvSkynavEnServidor } from "../../lib/skynav";
 import path from "path";
 import fs from "fs";
 import { execSync } from "child_process";
+import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess } from "../../lib/web-access-server";
 
 // Cargar puerto desde variables de entorno
 const WA_BRIDGE_URL = process.env.WA_BRIDGE_URL || "http://localhost:4000/equipos";
@@ -29,6 +30,7 @@ export default async function handler(req, res) {
     res.setHeader("Allow", ["GET"]);
     return res.status(405).json({ success: false, message: "Método no permitido" });
   }
+  if (!(await projectAccess(req, res, createAdminClient(), { globalOnly: true }))) return;
 
   if (req.query.keys === "1") {
     try {
@@ -155,7 +157,6 @@ export default async function handler(req, res) {
   }
 
   if (req.query.heal === "1") {
-    asegurarEnvSkynavEnServidor();
     const cleaned = [];
     const candidateDirs = new Set([
       path.join(process.cwd(), "wa-bridge", "auth_info_baileys"),

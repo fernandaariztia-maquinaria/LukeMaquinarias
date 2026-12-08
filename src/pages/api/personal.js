@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess, limitProjects, projectWithin, requireProjectRecord } from "../../lib/web-access-server";
 
 function formatRut(val) {
   if (!val) return "";
@@ -21,22 +22,21 @@ function formatRut(val) {
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {
+    roles: req.method === "GET" ? undefined : ["Administrador"],
+    requested: req.method === "GET" ? req.query.proyecto_id : undefined,
+  });
+  if (!access) return;
 
   if (req.method === "GET") {
-    const { search, page, limit, proyecto_id } = req.query;
+    const { search, page, limit } = req.query;
 
     let query = supabase
       .from("personal")
       .select("*, proyectos(nombre_proyecto, codigo_cc), especialidades(id, nombre_oficial, color)", { count: "exact" })
       .eq("activo", true);
 
-    if (proyecto_id && proyecto_id !== "null" && proyecto_id !== "undefined") {
-      if (proyecto_id.includes(",")) {
-        query = query.in("proyecto_actual_id", proyecto_id.split(",").map(p => p.trim()).filter(Boolean));
-      } else {
-        query = query.eq("proyecto_actual_id", proyecto_id);
-      }
-    }
+    query = limitProjects(query, "proyecto_actual_id", access.projectIds);
 
     // Filtrar por búsqueda si se provee
     if (search && search.trim() !== "") {
@@ -80,7 +80,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, message: "Faltan campos requeridos" });
     }
 
-    const cleanProyectoId = proyecto_actual_id === "" ? null : proyecto_actual_id;
+    const cleanProyectoId = proyecto_actual_id || null;
+    if (!projectWithin(access.projectIds, cleanProyectoId)) return res.status(403).json({ success: false, error: "Obra no autorizada" });
     const formattedRut = formatRut(rut);
     const cleanEmail = email ? email.trim().toLowerCase() : null;
 
@@ -93,6 +94,7 @@ export default async function handler(req, res) {
 
     let resultado;
     if (existente) {
+      if (!(await requireProjectRecord(supabase, res, { table: "personal", id: existente.id, projectIds: access.projectIds }))) return;
       // Si ya existe, lo reactivamos y actualizamos con la nueva información
       const { data: updateData, error: updateError } = await supabase
         .from("personal")
@@ -148,6 +150,11 @@ export default async function handler(req, res) {
     if (updates.hasOwnProperty("proyecto_actual_id") && updates.proyecto_actual_id === "") {
       updates.proyecto_actual_id = null;
     }
+    if (Object.hasOwn(updates, "proyecto_actual_id") && !projectWithin(access.projectIds, updates.proyecto_actual_id)) {
+      return res.status(403).json({ success: false, error: "Obra no autorizada" });
+    }
+    if (!(await requireProjectRecord(supabase, res, { table: "personal", id, projectIds: access.projectIds }))) return;
+
     if (updates.hasOwnProperty("especialidad_id") && updates.especialidad_id === "") {
       updates.especialidad_id = null;
     }
@@ -176,15 +183,19 @@ export default async function handler(req, res) {
     const { id } = req.query;
     if (!id) return res.status(400).json({ success: false, message: "Falta id del personal" });
 
+    if (!(await requireProjectRecord(supabase, res, { table: "personal", id, projectIds: access.projectIds }))) return;
+
     // 1. Buscar si este operador tiene algún reporte de jornada activo abierto hoy
     const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
-    const { data: reportesActivos } = await supabase
+    const reportesVigentes = supabase
       .from("reportes_diarios")
       .select("id, equipo_id")
       .eq("operador_id", id)
       .eq("fecha", hoy)
       .is("horometro_final", null)
       .is("km_final", null);
+    const { data: reportesActivos, error: reportError } = await limitProjects(reportesVigentes, "proyecto_registro", access.projectIds);
+    if (reportError) return res.status(500).json({ success: false, error: reportError.message });
 
     if (reportesActivos && reportesActivos.length > 0) {
       for (const rpt of reportesActivos) {

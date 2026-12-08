@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, projectWithin } from "../../../lib/web-access-server";
 import { enviarMensajeWhatsApp } from "../../../lib/bot/services/messageService";
 
 export default async function handler(req, res) {
@@ -8,12 +9,13 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {requested: req.body?.proyecto_id || req.query.proyecto_id});
+  if (!access) return;
 
   // La fecha objetivo (por defecto mañana, o la enviada desde el front)
   const manana = new Date();
   manana.setDate(manana.getDate() + 1);
   const fechaPOD = req.body?.fecha || req.query?.fecha || manana.toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
-  const proyectoIdFiltro = req.body?.proyecto_id || req.query?.proyecto_id || null;
 
   // Formatear fecha amigable
   const [y, m, d] = fechaPOD.split("-");
@@ -43,9 +45,7 @@ export default async function handler(req, res) {
 
     if (errBloques) throw new Error(`Error obteniendo bloques: ${errBloques.message}`);
 
-    const bloques = proyectoIdFiltro
-      ? (todosBloques || []).filter(b => b.equipos?.proyecto_actual_id === proyectoIdFiltro)
-      : (todosBloques || []);
+    const bloques = (todosBloques || []).filter(b => projectWithin(access.projectIds, b.equipos?.proyecto_actual_id));
 
     if (!bloques || bloques.length === 0) {
       return res.status(200).json({ success: true, message: `No hay bloques planificados para ${fechaStr}.`, alertas_enviadas: 0 });

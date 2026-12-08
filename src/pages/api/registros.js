@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess, limitProjects, projectWithin } from "../../lib/web-access-server";
 
 const BRIDGE_URL = process.env.WA_BRIDGE_URL || "http://localhost:4000/equipos";
 
@@ -23,10 +24,23 @@ async function enviarMensaje(phone, texto) {
 }
 
 export default async function handler(req, res) {
+  if (!["GET", "POST"].includes(req.method)) {
+    res.setHeader("Allow", ["GET", "POST"]);
+    return res.status(405).json({ success: false, message: "Método no permitido" });
+  }
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {roles: ["Administrador", "Jefe de Area"]});
+  if (!access) return;
+  const { actor, projectIds } = access;
+
+  const esJefeDeArea = actor.rol === "Jefe de Area";
+  const proyectoDelJefe = actor.proyecto_actual_id;
+  if (esJefeDeArea && !proyectoDelJefe) {
+    return res.status(403).json({ success: false, error: "Tu cuenta requiere un proyecto asignado" });
+  }
 
   if (req.method === "GET") {
-    const { proyecto_id } = req.query;
+    const proyecto_id = esJefeDeArea ? proyectoDelJefe : req.query.proyecto_id;
 
     try {
       let query = supabase
@@ -39,7 +53,7 @@ export default async function handler(req, res) {
         query = query.eq("proyecto_id", proyecto_id);
       }
 
-      const { data, error } = await query;
+      const { data, error } = await limitProjects(query, "proyecto_id", projectIds);
 
       if (error) throw error;
       return res.status(200).json({ success: true, data });
@@ -52,14 +66,10 @@ export default async function handler(req, res) {
   if (req.method === "POST") {
     const {
       action, id, rut, nombre_completo, rol_solicitado, nota_rechazo,
-      proyecto_actual_id, actor_rol, actor_proyecto_id
-    } = req.body;
+      proyecto_actual_id
+    } = req.body || {};
 
-    // Un Jefe de Area solo puede asignar personal a su propio proyecto,
-    // sin importar qué proyecto_actual_id haya enviado el cliente.
-    const proyectoAsignado = actor_rol === "Jefe de Area"
-      ? (actor_proyecto_id || null)
-      : (proyecto_actual_id || null);
+    const proyectoAsignado = esJefeDeArea ? proyectoDelJefe : (proyecto_actual_id || null);
 
     if (!id || !action) {
       return res.status(400).json({ success: false, message: "Falta id o action en el body" });
@@ -73,7 +83,7 @@ export default async function handler(req, res) {
         .eq("id", id)
         .maybeSingle();
 
-      if (errGet || !registro) {
+      if (errGet || !registro || !projectWithin(projectIds, registro.proyecto_id) || (esJefeDeArea && registro.proyecto_id !== proyectoDelJefe)) {
         return res.status(404).json({ success: false, message: "Solicitud no encontrada" });
       }
 
@@ -82,16 +92,25 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, message: "El RUT es obligatorio para aprobar" });
         }
 
+        if (!projectWithin(projectIds, proyectoAsignado)) return res.status(403).json({ success: false, error: "Obra no autorizada" });
         const nombreFinal = nombre_completo || registro.nombre_completo;
         const rolFinal = rol_solicitado || registro.rol_solicitado || "Operador";
+        if (!["Operador", "Supervisor", "Rigger", "Jefe de Area"].includes(rolFinal)) {
+          return res.status(400).json({ success: false, error: "Rol no válido para solicitudes por WhatsApp" });
+        }
 
         // A. Verificar si el RUT ya existe en la base de datos (activo o inactivo)
         const cleanRut = rut.trim();
-        const { data: existente } = await supabase
+        const { data: existente, error: errPersonal } = await supabase
           .from("personal")
-          .select("id")
+          .select("id, rol, proyecto_actual_id")
           .eq("rut", cleanRut)
           .maybeSingle();
+        if (errPersonal) throw errPersonal;
+        if (existente && (!projectWithin(projectIds, existente.proyecto_actual_id) ||
+            (esJefeDeArea && (existente.rol === "Administrador" || existente.proyecto_actual_id !== proyectoDelJefe)))) {
+          return res.status(403).json({ success: false, error: "La ficha requiere revisión de un administrador general" });
+        }
 
         let errUpsert;
         if (existente) {
@@ -172,6 +191,4 @@ export default async function handler(req, res) {
     }
   }
 
-  res.setHeader("Allow", ["GET", "POST"]);
-  return res.status(405).json({ success: false, message: "Método no permitido" });
 }

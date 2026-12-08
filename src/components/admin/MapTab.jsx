@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   RefreshCw, MapPin, Navigation, Search, Calendar, Building2,
@@ -58,7 +59,7 @@ export default function MapTab({ hookProps, currentUser }) {
       if (proyectoFiltro) params.set("proyecto_id", proyectoFiltro);
       if (fechaFiltro) params.set("fecha", fechaFiltro);
 
-      const res = await fetch(`/api/admin/telemetria?${params.toString()}`);
+      const res = await fetchWithWebSession(`/api/admin/telemetria?${params.toString()}`);
       const json = await res.json();
       if (json.success) {
         setUnidades(json.unidades || []);

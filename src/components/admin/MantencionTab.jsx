@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useCallback } from "react";
 import { Wrench, CheckCircle2 } from "lucide-react";
 
@@ -21,7 +22,7 @@ export default function MantencionTab({ currentUser }) {
     try {
       const params = new URLSearchParams();
       if (proyectoActivoId) params.set("proyecto_id", proyectoActivoId);
-      const r = await fetch(`/api/indicadores/mantencion?${params}`);
+      const r = await fetchWithWebSession(`/api/indicadores/mantencion?${params}`);
       const json = await r.json();
       if (json.success) setData(json.data || []);
     } catch (e) {
@@ -47,7 +48,7 @@ export default function MantencionTab({ currentUser }) {
     if (!registrando) return;
     setSaving(true);
     try {
-      const r = await fetch("/api/mantenciones", {
+      const r = await fetchWithWebSession("/api/mantenciones", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "./supabase-client";
 /**
  * Utilidad de almacenamiento offline y sincronización automática (Outbox Pattern)
  * Permite a supervisores y operadores guardar datos en faena aunque no haya señal de internet,
@@ -61,7 +62,8 @@ export async function sincronizarActividadesSupervisor(onItemSync = null) {
 
   for (const item of items) {
     try {
-      const res = await fetch("/api/supervisor/actividades", {
+      const request = item.payload?.firma ? fetch : fetchWithWebSession;
+      const res = await request("/api/supervisor/actividades", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(item.payload),
@@ -171,4 +173,8 @@ export function obtenerCacheLocal(clave, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
   } catch (e) {
     return null;
   }
+}
+
+export function eliminarCacheLocal(clave) {
+  if (typeof window !== "undefined") localStorage.removeItem(`luke_cache_${clave}`);
 }

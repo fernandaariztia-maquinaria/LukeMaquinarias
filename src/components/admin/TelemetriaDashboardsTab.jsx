@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   BarChart3, Clock, Fuel, Gauge, TrendingUp, Filter, Calendar,
@@ -114,10 +115,10 @@ export default function TelemetriaDashboardsTab({ currentUser, hookProps }) {
       if (tipoEquipoFiltro && tipoEquipoFiltro !== "todos") {
         params.set("tipo_equipo", tipoEquipoFiltro);
       }
-      params.set("user_rol", currentUser?.rol || "");
-      params.set("user_proyecto_id", userProyectoId);
 
-      const res = await fetch(`/api/admin/telemetria/dashboards?${params.toString()}`);
+
+
+      const res = await fetchWithWebSession(`/api/admin/telemetria/dashboards?${params.toString()}`);
       const json = await res.json();
       if (json.success) {
         setDashData(json);

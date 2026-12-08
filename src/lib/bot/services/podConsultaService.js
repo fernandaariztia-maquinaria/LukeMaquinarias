@@ -1,3 +1,4 @@
+import { signedResourcePath } from "../../report-access-link";
 import { enviarMensajeWhatsApp } from "./messageService";
 import { formatEquipoLabel } from "../../equipoLabel";
 import { resolverActividadesSupervisor, extraerMetricasActividadSupervisor, convertirPalabrasANumeros } from "../../gemini";
@@ -105,7 +106,7 @@ export async function enviarConsolidadoPendientes(supabase, telefonoSupervisor, 
       ? `🚜 *¡Equipo en Operación — Registro de Producción!*\n*${equipoLabel}* está activo con el operador *${operadorNombre}* (${espNombre}).` 
       : `🚜 *¡Registro de Actividades y Producción (${espNombre})!*\nEquipo: *${equipoLabel}*`;
     const tareas = p.tareas_enviadas || [];
-    const webLink = `${baseUrl}/supervisor/actividades?bloque_id=${p.planificacion_id}`;
+    const webLink = `${baseUrl}${signedResourcePath("/supervisor/actividades?bloque_id=" + p.planificacion_id)}`;
 
     msg = tareas.length > 0
       ? [
@@ -148,7 +149,7 @@ export async function enviarConsolidadoPendientes(supabase, telefonoSupervisor, 
       const operadorNombre = operadorNombreDePendiente(p);
       const tareas = p.tareas_enviadas || [];
       const listaTareas = tareas.length > 0 ? `\n${bloqueListaTareas(tareas)}\n0️⃣ Otra actividad` : "";
-      const webLink = `${baseUrl}/supervisor/actividades?bloque_id=${p.planificacion_id}`;
+      const webLink = `${baseUrl}${signedResourcePath("/supervisor/actividades?bloque_id=" + p.planificacion_id)}`;
       return `${ancla} *${equipoLabel}*${operadorNombre ? ` — Op: *${operadorNombre}*` : ""}${listaTareas}\n   👉 Formulario Producción: ${webLink}`;
     }).join("\n\n");
 
@@ -210,7 +211,7 @@ export async function iniciarRegistroProduccionSupervisor(supabase, personal, { 
     await enviarMensajeWhatsApp(
       jid,
       phoneClean,
-      `📋 Hola *${personal.nombre_completo}*, no tienes bloques POD asignados para hoy (${hoyChile}), pero puedes registrar actividades directamente en el formulario web:\n👉 ${baseUrl}/supervisor/actividades?supervisor_id=${personal.id}`,
+      `📋 Hola *${personal.nombre_completo}*, no tienes bloques POD asignados para hoy (${hoyChile}), pero puedes registrar actividades directamente en el formulario web:\n👉 ${baseUrl}${signedResourcePath("/supervisor/actividades?supervisor_id=" + personal.id)}`,
       false,
       geminiKey
     );

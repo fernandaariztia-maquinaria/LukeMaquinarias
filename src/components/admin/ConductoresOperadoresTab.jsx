@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   UserCheck, Users, ShieldCheck, Plus, Trash2, Search,
@@ -121,10 +122,10 @@ export default function ConductoresOperadoresTab({ currentUser, hookProps }) {
       if (tipoEquipoFiltro && tipoEquipoFiltro !== "todos") {
         params.set("tipo_equipo", tipoEquipoFiltro);
       }
-      params.set("user_rol", currentUser?.rol || "");
-      params.set("user_proyecto_id", userProyectoId);
 
-      const res = await fetch(`/api/admin/telemetria/dashboards?${params.toString()}`);
+
+
+      const res = await fetchWithWebSession(`/api/admin/telemetria/dashboards?${params.toString()}`);
       const json = await res.json();
       if (json.success) {
         setDashData(json);
@@ -230,7 +231,7 @@ export default function ConductoresOperadoresTab({ currentUser, hookProps }) {
     setErrorModalAsig(null);
 
     try {
-      const res = await fetch("/api/admin/telemetria/asignaciones-gerencia", {
+      const res = await fetchWithWebSession("/api/admin/telemetria/asignaciones-gerencia", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formAsignacion),
@@ -256,7 +257,7 @@ export default function ConductoresOperadoresTab({ currentUser, hookProps }) {
     }
 
     try {
-      const res = await fetch("/api/admin/telemetria/asignaciones-gerencia", {
+      const res = await fetchWithWebSession("/api/admin/telemetria/asignaciones-gerencia", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: asig.id, patente: asig.patente }),

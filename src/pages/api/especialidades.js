@@ -1,7 +1,11 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess } from "../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+
+  if (["POST", "PATCH", "DELETE"].includes(req.method) &&
+      !(await projectAccess(req, res, supabase, { globalOnly: true }))) return;
 
   if (req.method === "GET") {
     const { data, error } = await supabase

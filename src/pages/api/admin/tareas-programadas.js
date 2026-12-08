@@ -1,3 +1,5 @@
+import { projectAccess } from "../../../lib/web-access-server";
+import { SPENCE_PROJECT_ID } from "../../../lib/web-access";
 import { createAdminClient } from "../../../lib/supabase-server";
 import { syncEimiplannerActivities } from "../../../lib/eimiplanner";
 
@@ -14,6 +16,8 @@ import { syncEimiplannerActivities } from "../../../lib/eimiplanner";
  */
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { requested: SPENCE_PROJECT_ID, roles: ["Administrador"] });
+  if (!access) return;
 
   // ── GET ──────────────────────────────────────────────────
   if (req.method === "GET") {
@@ -21,7 +25,7 @@ export default async function handler(req, res) {
 
     if (sync_eimiplanner === "true") {
       try {
-        const syncRes = await syncEimiplannerActivities(supabase, projectId || "418");
+        const syncRes = await syncEimiplannerActivities(supabase, "418");
         return res.status(200).json({ success: true, sync: syncRes });
       } catch (err) {
         return res.status(500).json({ success: false, error: err.message });
@@ -43,7 +47,7 @@ export default async function handler(req, res) {
     // Si la especialidad no tiene tareas registradas aún, sincronizar automáticamente con EIMIPLANNER
     if (especialidad_id && (!data || data.length === 0)) {
       try {
-        await syncEimiplannerActivities(supabase, projectId || "418");
+        await syncEimiplannerActivities(supabase, "418");
         const recheck = await supabase
           .from("tareas_programadas")
           .select("*, especialidades(id, nombre_oficial, color)")
@@ -69,7 +73,7 @@ export default async function handler(req, res) {
     // --- Sincronizar con EIMIPLANNER ---
     if (action === "sync_eimiplanner" || req.body?.action === "sync_eimiplanner") {
       try {
-        const targetProj = req.body?.projectId || req.query.projectId || "418";
+        const targetProj = "418";
         const syncRes = await syncEimiplannerActivities(supabase, targetProj);
         return res.status(200).json({ success: true, sync: syncRes });
       } catch (err) {

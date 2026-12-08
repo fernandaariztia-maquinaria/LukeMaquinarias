@@ -1,18 +1,31 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { availabilityAccess, projectAccess, limitProjects, projectWithin } from "../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  if (req.method === "GET" && req.query.vista === "disponibilidad") {
+    const access = await availabilityAccess(req, res, supabase);
+    if (!access) return;
+    const query = supabase.from("proyectos").select("id, nombre_proyecto, codigo_cc").order("nombre_proyecto");
+    const { data, error } = await limitProjects(query, "id", access.projectIds);
+    if (error) return res.status(500).json({ success: false, error: "No se pudieron cargar las obras" });
+    return res.status(200).json({ success: true, data });
+  }
+  const access = await projectAccess(req, res, supabase, {
+    requested: req.method === "GET" ? req.query.ids : undefined,
+    roles: req.method === "GET" ? undefined : ["Administrador"],
+    globalOnly: req.method === "POST",
+  });
+  if (!access) return;
 
   if (req.method === "GET") {
-    const { search, page, limit, ids } = req.query;
+    const { search, page, limit } = req.query;
 
     let query = supabase
       .from("proyectos")
       .select("*", { count: "exact" });
 
-    if (ids && ids.trim() !== "") {
-      query = query.in("id", ids.split(",").map(x => x.trim()).filter(Boolean));
-    }
+    query = limitProjects(query, "id", access.projectIds);
 
     // Filtrar por búsqueda si se provee
     if (search && search.trim() !== "") {
@@ -60,6 +73,7 @@ export default async function handler(req, res) {
 
   if (req.method === "PATCH") {
     const { id, ...updates } = req.body;
+    if (!projectWithin(access.projectIds, id)) return res.status(403).json({ success: false, error: "Obra no autorizada" });
     if (!id) return res.status(400).json({ success: false, message: "Falta id" });
 
     const { data, error } = await supabase
@@ -75,6 +89,7 @@ export default async function handler(req, res) {
 
   if (req.method === "DELETE") {
     const { id } = req.query;
+    if (!projectWithin(access.projectIds, id)) return res.status(403).json({ success: false, error: "Obra no autorizada" });
     if (!id) return res.status(400).json({ success: false, message: "Falta id del proyecto" });
 
     const { error } = await supabase

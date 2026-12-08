@@ -1,3 +1,5 @@
+import { projectAccess } from "../../../lib/web-access-server";
+import { SPENCE_PROJECT_ID } from "../../../lib/web-access";
 import { createAdminClient } from "../../../lib/supabase-server.js";
 import { getAllLookahead, getProyectoSpence } from "../../../lib/eimiplanner.js";
 
@@ -90,6 +92,8 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {requested: SPENCE_PROJECT_ID});
+  if (!access) return;
   const { especialidad_id, search, refresh } = req.query;
   const now = Date.now();
 

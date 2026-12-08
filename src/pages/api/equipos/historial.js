@@ -1,7 +1,10 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, limitProjects } from "../../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase);
+  if (!access) return;
 
   if (req.method === "GET") {
     const { id } = req.query;
@@ -11,7 +14,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { data, error } = await supabase
+      const query = supabase
         .from("reportes_diarios")
         .select(`
           id,
@@ -38,6 +41,7 @@ export default async function handler(req, res) {
         .order("created_at", { ascending: false })
         .order("hora_evento", { foreignTable: "eventos_jornada", ascending: true })
         .limit(30);
+      const { data, error } = await limitProjects(query, "proyecto_registro", access.projectIds);
 
       if (error) {
         console.error("[api/equipos/historial] Error en query:", error.message);

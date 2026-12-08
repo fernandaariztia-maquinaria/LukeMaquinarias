@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   History, Calendar, Building2, MapPin, Clock, Plus, Trash2,
@@ -41,7 +42,7 @@ export default function HistorialUbicacionesModal({
     setCargando(true);
     setErrorMsg("");
     try {
-      const res = await fetch(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`);
+      const res = await fetchWithWebSession(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`);
       const json = await res.json();
       if (json.success) {
         setHistorial(json.data || []);
@@ -156,7 +157,7 @@ export default function HistorialUbicacionesModal({
           registrado_por: currentUser?.nombre_completo || "Administrador",
         };
 
-        const res = await fetch("/api/equipos/historial-ubicaciones", {
+        const res = await fetchWithWebSession("/api/equipos/historial-ubicaciones", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -175,7 +176,7 @@ export default function HistorialUbicacionesModal({
           estado: formMovimiento.estado,
         };
 
-        const res = await fetch("/api/equipos/historial-ubicaciones", {
+        const res = await fetchWithWebSession("/api/equipos/historial-ubicaciones", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -201,7 +202,7 @@ export default function HistorialUbicacionesModal({
   const handleEliminarItem = async (id) => {
     if (!confirm("¿Estás seguro de eliminar este registro del historial?")) return;
     try {
-      const res = await fetch("/api/equipos/historial-ubicaciones", {
+      const res = await fetchWithWebSession("/api/equipos/historial-ubicaciones", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, equipo_id: equipo.id }),

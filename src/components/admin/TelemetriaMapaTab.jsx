@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   MapPin, Calendar, Car, Navigation, Clock, Fuel, Search,
@@ -61,7 +62,7 @@ export default function TelemetriaMapaTab({
     if (hasFetchedEquiposRef.current) return;
     hasFetchedEquiposRef.current = true;
 
-    fetch("/api/admin/telemetria/recorrido?action=lista_equipos")
+    fetchWithWebSession("/api/admin/telemetria/recorrido?action=lista_equipos")
       .then((r) => r.json())
       .then((res) => {
         if (res.success) {
@@ -89,7 +90,7 @@ export default function TelemetriaMapaTab({
   const equiposFiltrados = useMemo(() => {
     let list = listaEquipos;
     if (proyectoFiltro) {
-      list = list.filter((eq) => eq.proyecto_id === proyectoFiltro);
+      list = list.filter((eq) => (eq.proyectos_historial || [eq.proyecto_id]).includes(proyectoFiltro));
     }
     if (tipoEquipoFiltro !== "todos") {
       list = list.filter((eq) => clasificarTipoEquipo(eq) === tipoEquipoFiltro);
@@ -104,8 +105,10 @@ export default function TelemetriaMapaTab({
     setViajeSeleccionado(null);
 
     try {
-      const res = await fetch(
-        `/api/admin/telemetria/recorrido?patente=${encodeURIComponent(patente)}&fecha=${encodeURIComponent(fecha)}`
+      const params = new URLSearchParams({ patente, fecha });
+      if (proyectoFiltro) params.set("proyecto_id", proyectoFiltro);
+      const res = await fetchWithWebSession(
+        `/api/admin/telemetria/recorrido?${params}`
       );
       const json = await res.json();
       if (json.success) {
@@ -119,7 +122,7 @@ export default function TelemetriaMapaTab({
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [proyectoFiltro]);
 
   // Inicializar mapa Leaflet
   useEffect(() => {
@@ -442,7 +445,7 @@ export default function TelemetriaMapaTab({
                   const val = e.target.value;
                   setProyectoFiltro(val);
                   const matched = listaEquipos.filter((eq) => {
-                    const matchProy = !val || eq.proyecto_id === val;
+                    const matchProy = !val || (eq.proyectos_historial || [eq.proyecto_id]).includes(val);
                     const matchTipo = tipoEquipoFiltro === "todos" || clasificarTipoEquipo(eq) === tipoEquipoFiltro;
                     return matchProy && matchTipo;
                   });

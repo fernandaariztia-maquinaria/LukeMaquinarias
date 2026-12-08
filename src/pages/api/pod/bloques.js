@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { availabilityAccess, projectAccess, limitProjects, requireProjectRecord } from "../../../lib/web-access-server";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -81,18 +82,29 @@ async function resolverTextoActividad(supabase, {
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const publicAvailability = req.method === "GET" && req.query.vista === "disponibilidad";
+  const access = publicAvailability
+    ? await availabilityAccess(req, res, supabase)
+    : await projectAccess(req, res, supabase, { requested: req.query.proyecto_id });
+  if (!access) return;
 
   // GET /api/pod/bloques?fecha=YYYY-MM-DD
   if (req.method === "GET") {
-    const { fecha, proyecto_id } = req.query;
+    const { fecha } = req.query;
     const hoy = fecha || new Date().toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
 
     let query = supabase
       .from("planificacion_bloques_pod")
-      .select(`
+      .select(publicAvailability ? `
+        id, fecha, hora_inicio, hora_fin, actividad_especifica,
+        actividades(descripcion),
+        equipos!inner(id, codigo_interno, descripcion_equipo, patente, proyecto_actual_id),
+        especialidades(id, nombre_oficial, color),
+        supervisor:personal!planificacion_bloques_pod_supervisor_id_fkey(id, nombre_completo)
+      ` : `
         id, fecha, hora_inicio, hora_fin, actividad_especifica, confirmado_at,
         actividades ( id, tarea_programada_id, descripcion, programada, cantidad_planificada, cantidad_ejecutada, unidad ),
-        equipos ( id, codigo_interno, descripcion_equipo, patente, estado_actual, plataforma_estado, plataforma_detalle, plataforma_especialidad_id, proyecto_actual_id, proyectos ( id, codigo_cc, nombre_proyecto ) ),
+        equipos!inner ( id, codigo_interno, descripcion_equipo, patente, estado_actual, plataforma_estado, plataforma_detalle, plataforma_especialidad_id, proyecto_actual_id, proyectos ( id, codigo_cc, nombre_proyecto ) ),
         especialidades ( id, nombre_oficial, color ),
         supervisor:personal!planificacion_bloques_pod_supervisor_id_fkey ( id, nombre_completo, whatsapp )
       `)
@@ -100,18 +112,12 @@ export default async function handler(req, res) {
       .order("hora_inicio");
 
     // Filtrar por proyecto si se especifica
-    if (proyecto_id) {
-      query = query.eq("equipos.proyecto_actual_id", proyecto_id);
-    }
+    query = limitProjects(query, "equipos.proyecto_actual_id", access.projectIds);
 
     const { data, error } = await query;
 
     if (error) return res.status(500).json({ success: false, error: error.message });
-    // Si filtramos por proyecto, excluir bloques donde el equipo no pertenece al proyecto
-    const filteredData = proyecto_id
-      ? (data || []).filter(b => b.equipos?.proyecto_actual_id === proyecto_id)
-      : (data || []);
-    return res.status(200).json({ success: true, data: filteredData });
+    return res.status(200).json({ success: true, data: data || [] });
   }
 
   // POST /api/pod/bloques — crear bloque
@@ -125,6 +131,9 @@ export default async function handler(req, res) {
     if (!fecha || !equipo_id || !hora_inicio || !hora_fin || !especialidad_id || !supervisor_id) {
       return res.status(400).json({ success: false, error: "Faltan campos requeridos." });
     }
+
+    if (!(await requireProjectRecord(supabase, res, { table: "equipos", id: equipo_id, projectIds: access.projectIds }))) return;
+    if (!(await requireProjectRecord(supabase, res, { table: "personal", id: supervisor_id, projectIds: access.projectIds }))) return;
 
     let actividad_id = null;
     let actividad_especifica = null;
@@ -167,6 +176,9 @@ export default async function handler(req, res) {
       origen_actividad = "eimiplanner", motivo_manual = null, actividad_especifica: actEspCliente = null
     } = req.body;
     if (!id) return res.status(400).json({ success: false, error: "Falta id del bloque." });
+
+    if (!(await requireProjectRecord(supabase, res, { table: "planificacion_bloques_pod", id, projectIds: access.projectIds, column: "equipos.proyecto_actual_id", select: "id, equipos!inner(proyecto_actual_id)" }))) return;
+    if (supervisor_id && !(await requireProjectRecord(supabase, res, { table: "personal", id: supervisor_id, projectIds: access.projectIds }))) return;
 
     const updates = {};
     if (hora_inicio)      updates.hora_inicio = hora_inicio;
@@ -220,6 +232,7 @@ export default async function handler(req, res) {
   if (req.method === "DELETE") {
     const { id } = req.query;
     if (!id) return res.status(400).json({ success: false, error: "Falta id." });
+    if (!(await requireProjectRecord(supabase, res, { table: "planificacion_bloques_pod", id, projectIds: access.projectIds, column: "equipos.proyecto_actual_id", select: "id, equipos!inner(proyecto_actual_id)" }))) return;
 
     const { error } = await supabase
       .from("planificacion_bloques_pod")

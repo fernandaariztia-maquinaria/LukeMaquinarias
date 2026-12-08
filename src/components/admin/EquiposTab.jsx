@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useRef, useEffect } from "react";
 import { Plus, Pencil, QrCode, Save, X, Camera, Loader2, Trash2, MoreVertical, History, Calendar, Clock, MapPin, Building2, CheckCircle2, AlertCircle } from "lucide-react";
 import FormRow from "./Shared/FormRow";
@@ -160,7 +161,7 @@ export function EditarEquipoModal({ equipo, proyectos, onClose, onSave }) {
   useEffect(() => {
     if (seccionActiva === "historial" && equipo?.id) {
       setCargandoHistorial(true);
-      fetch(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`)
+      fetchWithWebSession(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`)
         .then((r) => r.json())
         .then((res) => {
           if (res.success) setHistorialCargado(res.data || []);
@@ -186,7 +187,7 @@ export function EditarEquipoModal({ equipo, proyectos, onClose, onSave }) {
       }
 
       try {
-        const res = await fetch("/api/equipos/upload-imagen", {
+        const res = await fetchWithWebSession("/api/equipos/upload-imagen", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -272,7 +273,7 @@ export function EditarEquipoModal({ equipo, proyectos, onClose, onSave }) {
         historial_traslado,
       };
 
-      const r = await fetch("/api/equipos", {
+      const r = await fetchWithWebSession("/api/equipos", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -909,7 +910,7 @@ export function EditarEquipoModal({ equipo, proyectos, onClose, onSave }) {
           onClose={() => setModalHistorialAbierto(false)}
           onAsignacionCambiada={() => {
             if (equipo?.id) {
-              fetch(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`)
+              fetchWithWebSession(`/api/equipos/historial-ubicaciones?equipo_id=${equipo.id}`)
                 .then((r) => r.json())
                 .then((res) => {
                   if (res.success) setHistorialCargado(res.data || []);

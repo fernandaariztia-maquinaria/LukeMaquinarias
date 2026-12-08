@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Radio, RefreshCw, Gauge, Clock, Fuel,
@@ -29,11 +30,7 @@ export default function TelemetriaTab({
   const [mapaFecha, setMapaFecha] = useState("");
   const [tipoEquipoFiltro, setTipoEquipoFiltro] = useState("todos"); // "todos" | "camionetas" | "camiones" | "gruas" | "maquinaria" | "buses" | "otros"
   // 1. Permiso de Administrador
-  const esAdmin = useMemo(() => {
-    if (!currentUser) return false;
-    const rol = String(currentUser.rol || "").toLowerCase();
-    return rol.includes("admin") || rol === "administrador";
-  }, [currentUser]);
+  const esAdmin = !!currentUser && !currentUser.proyectos_permitidos;
 
   // Estados de datos
   const [viajes, setViajes] = useState([]);
@@ -100,7 +97,7 @@ export default function TelemetriaTab({
       params.set("limit", String(LIMIT));
       params.set("offset", String((pagina - 1) * LIMIT));
 
-      const res = await fetch(`/api/admin/telemetria?${params.toString()}`);
+      const res = await fetchWithWebSession(`/api/admin/telemetria?${params.toString()}`);
       const json = await res.json();
       if (json.success) {
         setViajes(json.data || []);
@@ -140,7 +137,7 @@ export default function TelemetriaTab({
     setSincronizando(true);
     setSyncMsg({ tipo: "info", texto: "Sincronizando viajes con SKYNAV... (consultando API externa)" });
     try {
-      const res = await fetch("/api/admin/telemetria/sync", {
+      const res = await fetchWithWebSession("/api/admin/telemetria/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

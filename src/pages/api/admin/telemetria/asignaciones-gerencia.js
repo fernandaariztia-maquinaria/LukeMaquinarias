@@ -1,10 +1,13 @@
 import { createAdminClient } from "../../../../lib/supabase-server";
+import { projectAccess, projectWithin } from "../../../../lib/web-access-server";
 import { normalizarPatente } from "../../../../lib/telemetriaUtils";
 
 const CLAVE_CONFIG = "telemetria_asignaciones_gerencia";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { globalOnly: req.method !== "GET" });
+  if (!access) return;
 
   // Helper para leer asignaciones desde configuracion_bot
   async function leerAsignaciones() {
@@ -50,7 +53,7 @@ export default async function handler(req, res) {
   // 1. GET: Retorna la lista completa de asignaciones de camionetas a gerentes/jefaturas
   if (req.method === "GET") {
     try {
-      const asignaciones = await leerAsignaciones();
+      const asignaciones = (await leerAsignaciones()).filter(a => projectWithin(access.projectIds, a.proyecto_id));
       return res.status(200).json({ success: true, data: asignaciones });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });

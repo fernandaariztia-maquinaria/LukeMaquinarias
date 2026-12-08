@@ -5,8 +5,6 @@
 
 const DEFAULT_BASE_URL = "https://ewsgoin43g.execute-api.us-east-1.amazonaws.com/EITSKMngrBeta";
 const DEFAULT_COMPANY_ID = "EI";
-const DEFAULT_USER = "admin";
-const DEFAULT_PASSWORD = "dayf1974";
 
 // Cache en memoria para token de sesión EIMIPLANNER
 let cachedToken = null;
@@ -23,8 +21,12 @@ export async function getEimiplannerToken(forceRefresh = false) {
 
   const baseUrl = process.env.EIMIPLANNER_BASE_URL || DEFAULT_BASE_URL;
   const companyId = process.env.EIMIPLANNER_COMPANY_ID || DEFAULT_COMPANY_ID;
-  const user = process.env.EIMIPLANNER_USER || DEFAULT_USER;
-  const password = process.env.EIMIPLANNER_PASSWORD || DEFAULT_PASSWORD;
+  const user = process.env.EIMIPLANNER_USER?.trim();
+  const password = process.env.EIMIPLANNER_PASSWORD;
+
+  if (!user || !password?.trim()) {
+    throw new Error("[EIMIPLANNER] Configura EIMIPLANNER_USER y EIMIPLANNER_PASSWORD en el entorno");
+  }
 
   const authUrl = `${baseUrl}/authenticator/signin?companyId=${encodeURIComponent(companyId)}`;
   const credentials = Buffer.from(`${user}:${password}`).toString("base64");
@@ -38,8 +40,7 @@ export async function getEimiplannerToken(forceRefresh = false) {
   });
 
   if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`[EIMIPLANNER] Error al autenticar (${res.status}): ${errorText}`);
+    throw new Error(`[EIMIPLANNER] Error al autenticar (HTTP ${res.status})`);
   }
 
   const data = await res.json();

@@ -1,23 +1,31 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { availabilityAccess, projectAccess, limitProjects, projectWithin, requireProjectRecord } from "../../lib/web-access-server";
 import { registrarCambioUbicacion } from "../../lib/historialUbicacionesHelper";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const publicAvailability = req.method === "GET" && req.query.vista === "disponibilidad";
+  if (publicAvailability) {
+    const access = await availabilityAccess(req, res, supabase);
+    if (!access) return;
+    const query = supabase.from("equipos")
+      .select("id, codigo_interno, descripcion_equipo, patente, estado_actual, proyecto_actual_id")
+      .order("codigo_interno").limit(500);
+    const { data, error } = await limitProjects(query, "proyecto_actual_id", access.projectIds);
+    if (error) return res.status(500).json({ success: false, error: "No se pudo cargar la disponibilidad" });
+    return res.status(200).json({ success: true, data });
+  }
+  const access = await projectAccess(req, res, supabase, { requested: req.method === "GET" ? req.query.proyecto_id : undefined });
+  if (!access) return;
 
   if (req.method === "GET") {
-    const { search, page, limit, proyecto_id } = req.query;
+    const { search, page, limit } = req.query;
 
     let query = supabase
       .from("equipos")
-      .select("*, proyectos(nombre_proyecto, codigo_cc)", { count: "exact" });
+      .select("*, proyectos(nombre_proyecto, codigo_cc), proyecto_ultima_ubicacion", { count: "exact" });
 
-    if (proyecto_id && proyecto_id !== "null" && proyecto_id !== "undefined") {
-      if (proyecto_id.includes(",")) {
-        query = query.in("proyecto_actual_id", proyecto_id.split(",").map(p => p.trim()).filter(Boolean));
-      } else {
-        query = query.eq("proyecto_actual_id", proyecto_id);
-      }
-    }
+    query = limitProjects(query, "proyecto_actual_id", access.projectIds);
 
     // Filtrar por búsqueda si se provee
     if (search && search.trim() !== "") {
@@ -30,7 +38,7 @@ export default async function handler(req, res) {
     const ahoraStr = new Date().toLocaleTimeString("sv-SE", { timeZone: "America/Santiago" }); // HH:MM:SS
 
     const [{ data: reportesHoy }, { data: bloquesHoy }] = await Promise.all([
-      supabase
+      limitProjects(supabase
         .from("reportes_diarios")
         .select(`
           *,
@@ -38,7 +46,7 @@ export default async function handler(req, res) {
           supervisor:personal!reportes_diarios_supervisor_id_fkey(id, nombre_completo, foto_url, whatsapp),
           rigger:personal!reportes_diarios_rigger_id_fkey(id, nombre_completo, foto_url, whatsapp)
         `)
-        .eq("fecha", hoy),
+        .eq("fecha", hoy), "proyecto_registro", access.projectIds),
       supabase
         .from("planificacion_bloques_pod")
         .select(`
@@ -98,10 +106,12 @@ export default async function handler(req, res) {
 
     const mergeEquiposExtra = (list) => {
       if (!list) return [];
-      return list.map(eq => {
+      return list.map(({ proyecto_ultima_ubicacion, ...eq }) => {
         const bloques = podPorEquipo.get(eq.id) || [];
+        const ubicacionVisible = projectWithin(access.projectIds, proyecto_ultima_ubicacion);
         return {
           ...eq,
+          ...(!ubicacionVisible && { latitud_actual: null, longitud_actual: null, ultima_ubicacion_fecha: null }),
           reporte_hoy: reportesMap.get(eq.id) || null,
           pod_actual: resolverPodActual(bloques),
           pod_bloques: bloques,
@@ -153,7 +163,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, message: "Faltan campos requeridos" });
     }
 
-    const cleanProyectoId = proyecto_actual_id === "" ? null : proyecto_actual_id;
+    const cleanProyectoId = proyecto_actual_id || null;
+    if (!projectWithin(access.projectIds, cleanProyectoId)) return res.status(403).json({ success: false, error: "Obra no autorizada" });
 
     const { data, error } = await supabase
       .from("equipos")
@@ -175,27 +186,17 @@ export default async function handler(req, res) {
 
     if (error) return res.status(500).json({ success: false, error: error.message });
 
-    // Registrar asignación inicial en historial si viene con proyecto
     if (data && cleanProyectoId) {
       try {
-        let proyNom = "Obra Asignada";
-        let proyCc = "";
-        const { data: pFound } = await supabase.schema("maquinaria").from("proyectos").select("nombre_proyecto, codigo_cc").eq("id", cleanProyectoId).maybeSingle();
-        if (pFound) {
-          proyNom = pFound.nombre_proyecto;
-          proyCc = pFound.codigo_cc || "";
-        }
         await registrarCambioUbicacion(supabase, {
           equipo_id: data.id,
           proyecto_id: cleanProyectoId,
-          proyecto_nombre: proyNom,
-          proyecto_cc: proyCc,
-          fecha_inicio: req.body.fecha_inicio_asignacion || new Date().toISOString().slice(0, 10),
-          fecha_fin_estimada: req.body.fecha_fin_estimada || null,
+          fecha_inicio: req.body.fecha_inicio_asignacion,
+          fecha_fin_estimada: req.body.fecha_fin_estimada,
           motivo_traslado: "Asignación inicial al registrar equipo",
         });
-      } catch (e) {
-        console.warn("[POST /api/equipos] Advertencia al registrar historial inicial:", e.message);
+      } catch (error) {
+        return res.status(500).json({ success: false, error: "Equipo creado. Falta registrar su asignación inicial.", equipo_id: data.id });
       }
     }
 
@@ -204,35 +205,35 @@ export default async function handler(req, res) {
 
   if (req.method === "PATCH") {
     // Actualizar equipo (pauta, estado, proyecto, capacidad estanque)
-    const { id, historial_traslado, ...updates } = req.body;
+    const { id, historial_traslado, proyecto_actual_id, ...updates } = req.body;
     if (!id) return res.status(400).json({ success: false, message: "Falta id" });
 
-    if (updates.hasOwnProperty("proyecto_actual_id") && updates.proyecto_actual_id === "") {
-      updates.proyecto_actual_id = null;
+    const destino = historial_traslado ? (historial_traslado.proyecto_id || null) : (proyecto_actual_id || null);
+    if ((historial_traslado || proyecto_actual_id !== undefined) && !projectWithin(access.projectIds, destino)) {
+      return res.status(403).json({ success: false, error: "Obra no autorizada" });
     }
+    if (!(await requireProjectRecord(supabase, res, { table: "equipos", id, projectIds: access.projectIds }))) return;
+    const { data: actual, error: readError } = await supabase.from("equipos").select("*").eq("id", id).single();
+    if (readError || !actual) return res.status(404).json({ success: false, error: "Equipo no encontrado" });
 
     if (updates.hasOwnProperty("capacidad_estanque_litros")) {
       updates.capacidad_estanque_litros = updates.capacidad_estanque_litros ? parseInt(updates.capacidad_estanque_litros) : null;
     }
 
-    const { data, error } = await supabase
-      .from("equipos")
-      .update(updates)
-      .eq("id", id)
-      .select()
-      .single();
+    let data = actual;
+    if (Object.keys(updates).length) {
+      const query = supabase.from("equipos").update(updates).eq("id", id);
+      const { data: updated, error } = await limitProjects(query, "proyecto_actual_id", access.projectIds).select().single();
+      if (error) return res.status(500).json({ success: false, error: error.message });
+      data = updated;
+    }
 
-    if (error) return res.status(500).json({ success: false, error: error.message });
-
-    // Si viene registro explícito de traslado / cambio de obra en el payload
-    if (historial_traslado) {
+    if (historial_traslado || (proyecto_actual_id !== undefined && destino !== actual.proyecto_actual_id)) {
       try {
-        await registrarCambioUbicacion(supabase, {
-          equipo_id: id,
-          ...historial_traslado,
-        });
-      } catch (e) {
-        console.warn("[PATCH /api/equipos] Advertencia al registrar historial de traslado:", e.message);
+        await registrarCambioUbicacion(supabase, { ...historial_traslado, equipo_id: id, proyecto_id: destino });
+        data = { ...data, proyecto_actual_id: destino };
+      } catch (error) {
+        return res.status(500).json({ success: false, error: error.message });
       }
     }
 
@@ -242,6 +243,7 @@ export default async function handler(req, res) {
   if (req.method === "DELETE") {
     const { id } = req.query;
     if (!id) return res.status(400).json({ success: false, message: "Falta id del equipo" });
+    if (!(await requireProjectRecord(supabase, res, { table: "equipos", id, projectIds: access.projectIds }))) return;
 
     const { error } = await supabase
       .from("equipos")

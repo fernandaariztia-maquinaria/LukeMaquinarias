@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../lib/supabase-client";
 import { useState, useEffect } from "react";
 import Head from "next/head";
 import Link from "next/link";
@@ -40,7 +41,7 @@ export default function QrPuente() {
     }
     setSavingBotPhone(true);
     try {
-      const r = await fetch("/api/config", {
+      const r = await fetchWithWebSession("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ valor: cleanPhone }),
@@ -65,7 +66,7 @@ export default function QrPuente() {
 
   const fetchStatus = async () => {
     try {
-      const res = await fetch("/api/qr-status");
+      const res = await fetchWithWebSession("/api/qr-status");
       const data = await res.json();
       setStatus(data.status || "disconnected");
       setQr(data.qr || null);

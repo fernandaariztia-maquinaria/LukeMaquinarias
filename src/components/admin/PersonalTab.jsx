@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Plus, Pencil, Save, X, Trash2, MoreVertical, KeyRound } from "lucide-react";
 import FormRow from "./Shared/FormRow";
 import SearchableSelect from "./Shared/SearchableSelect";
+import { fetchWithWebSession } from "../../lib/supabase-client";
 
 const inputStyle = {
   width: "100%", background: "var(--bg-input)", border: "1px solid var(--border-input)",
@@ -143,7 +144,7 @@ export default function PersonalTab({ hookProps }) {
     setInviteSaving(true);
     setInviteMsg("");
     try {
-      const r = await fetch("/api/admin/invitar-acceso", {
+      const r = await fetchWithWebSession("/api/admin/invitar-acceso", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

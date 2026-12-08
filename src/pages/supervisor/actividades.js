@@ -1,3 +1,4 @@
+import { createBrowserClient, fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
@@ -25,7 +26,8 @@ import {
   obtenerPendientesSupervisor,
   sincronizarActividadesSupervisor,
   guardarCacheLocal,
-  obtenerCacheLocal
+  obtenerCacheLocal,
+  eliminarCacheLocal
 } from "../../lib/offlineSync";
 
 // Catálogo de disciplinas y subactividades según especificación de faena (Imagen de Producción)
@@ -88,7 +90,8 @@ const DISCIPLINAS_ESTANDAR = [
 
 export default function ActividadesSupervisorPage() {
   const router = useRouter();
-  const { bloque_id, equipo_id, supervisor_id } = router.query;
+  const { bloque_id, equipo_id, supervisor_id, exp, firma } = router.query;
+  const request = exp && firma ? fetch : fetchWithWebSession;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -177,8 +180,6 @@ export default function ActividadesSupervisorPage() {
   useEffect(() => {
     if (!router.isReady) return;
 
-    const cacheKey = `act_sup_${bloque_id || "nobloq"}_${equipo_id || "noeq"}`;
-
     const applyData = (data) => {
       const bData = data?.bloque || null;
       const eqData = data?.equipo || null;
@@ -245,13 +246,26 @@ export default function ActividadesSupervisorPage() {
     const fetchData = async () => {
       setLoading(true);
       setErrorMsg("");
+      let cacheKey;
       try {
+        const linkAccess = typeof exp === "string" && typeof firma === "string";
+        const session = linkAccess ? null : (await createBrowserClient().auth.getSession()).data.session;
+        const identity = linkAccess && Number(exp) > Date.now() / 1000 ? firma : session?.user?.id;
+        if (!identity) {
+          setErrorMsg("Inicia sesión o solicita un nuevo enlace de tu obra por WhatsApp.");
+          return;
+        }
+        cacheKey = `act_sup_${identity}_${bloque_id || ""}_${equipo_id || ""}_${supervisor_id || ""}`;
         const queryParams = new URLSearchParams();
         if (bloque_id) queryParams.set("bloque_id", bloque_id);
         if (equipo_id) queryParams.set("equipo_id", equipo_id);
         if (supervisor_id) queryParams.set("supervisor_id", supervisor_id);
 
-        const res = await fetch(`/api/supervisor/actividades?${queryParams.toString()}`);
+        if (exp && firma) {
+          queryParams.set("exp", exp);
+          queryParams.set("firma", firma);
+        }
+        const res = await request(`/api/supervisor/actividades?${queryParams.toString()}`);
         const json = await res.json();
 
         if (res.ok && json.success) {
@@ -259,6 +273,10 @@ export default function ActividadesSupervisorPage() {
           applyData(payloadData);
           guardarCacheLocal(cacheKey, payloadData);
           setErrorMsg("");
+        } else if (res.status >= 400 && res.status < 500) {
+          eliminarCacheLocal(cacheKey);
+          applyData(null);
+          setErrorMsg(json.error || "No tienes acceso a este formulario.");
         } else {
           // Intentar rescatar de caché si falla el servidor
           const cached = obtenerCacheLocal(cacheKey);
@@ -271,7 +289,7 @@ export default function ActividadesSupervisorPage() {
         }
       } catch (err) {
         console.warn("Falla de red al cargar actividades, buscando en caché:", err);
-        const cached = obtenerCacheLocal(cacheKey);
+        const cached = cacheKey && obtenerCacheLocal(cacheKey);
         if (cached) {
           applyData(cached);
           setIsOnline(false);
@@ -285,7 +303,7 @@ export default function ActividadesSupervisorPage() {
     };
 
     fetchData();
-  }, [router.isReady, bloque_id, equipo_id, supervisor_id]);
+  }, [router.isReady, bloque_id, equipo_id, supervisor_id, exp, firma]);
 
   // Manejo de Carga/Descarga
   const handleAddLineaCarga = () => {
@@ -433,6 +451,7 @@ export default function ActividadesSupervisorPage() {
     }
 
     const requestPayload = {
+      ...(exp && firma ? { exp, firma } : {}),
       bloque_id: bloque?.id || bloque_id || null,
       equipo_id: equipo?.id || equipo_id || null,
       supervisor_id: supervisor?.id || supervisor_id || null,
@@ -451,7 +470,7 @@ export default function ActividadesSupervisorPage() {
     }
 
     try {
-      const res = await fetch("/api/supervisor/actividades", {
+      const res = await request("/api/supervisor/actividades", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestPayload)

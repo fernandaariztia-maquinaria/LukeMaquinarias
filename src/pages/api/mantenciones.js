@@ -1,15 +1,19 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess, limitProjects, requireProjectRecord } from "../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {roles: ["Administrador", "Jefe de Area"], requested: req.query.proyecto_id});
+  if (!access) return;
 
   if (req.method === "GET") {
     const { equipo_id } = req.query;
     let query = supabase
       .from("mantenciones_ejecutadas")
-      .select("*, personal(nombre_completo)")
+      .select("*, personal(nombre_completo), equipos!inner(proyecto_actual_id)")
       .order("fecha", { ascending: false });
 
+    query = limitProjects(query, "equipos.proyecto_actual_id", access.projectIds);
     if (equipo_id) query = query.eq("equipo_id", equipo_id);
 
     const { data, error } = await query;
@@ -24,6 +28,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: "Faltan campos requeridos (equipo_id, tipo_pm, lectura_al_momento)." });
     }
 
+    if (!(await requireProjectRecord(supabase, res, {table: "equipos", id: equipo_id, projectIds: access.projectIds}))) return;
+    if (responsable_id && !(await requireProjectRecord(supabase, res, {table: "personal", id: responsable_id, projectIds: access.projectIds}))) return;
     const { data, error } = await supabase
       .from("mantenciones_ejecutadas")
       .insert({

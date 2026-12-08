@@ -1,8 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createAdminClient } from "../../../lib/supabase-server";
-import fs from "fs";
-import path from "path";
-
-const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "evidencias-montaje";
+import { projectAccess, requireProjectRecord } from "../../../lib/web-access-server";
+import { validResourceSignature } from "../../../lib/report-access-link";
 
 export default async function handler(req, res) {
   if (req.method !== "GET") {
@@ -10,53 +10,46 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Método no permitido" });
   }
 
-  const { path: pathParts } = req.query;
-
-  if (!pathParts || pathParts.length < 3) {
+  const { path: parts, exp, firma } = req.query;
+  if (!Array.isArray(parts) || parts.length !== 3 || !/^\d{4}$/.test(parts[0]) ||
+      !/^(0[1-9]|1[0-2])$/.test(parts[1]) ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pdf$/i.test(parts[2])) {
     return res.status(400).json({ error: "Ruta de reporte inválida" });
   }
-
-  const anio = pathParts[0];
-  const mes = pathParts[1];
-  const fileName = pathParts[2]; // ej: "reporte-uuid.pdf"
-  const storagePath = `reportes/${anio}/${mes}/${fileName}`;
-
-  try {
-    const supabase = createAdminClient();
-
-    // 1. Intentar obtener una URL firmada de Supabase Storage para servirlo de forma segura y veloz
-    console.log(`[api/reportes] Generando URL firmada para: ${storagePath}`);
-    const { data: signedData, error: signedErr } = await supabase.storage
-      .from(BUCKET)
-      .createSignedUrl(storagePath, 60 * 60 * 2); // URL con validez de 2 horas
-
-    if (!signedErr && signedData?.signedUrl) {
-      console.log(`[api/reportes] Redireccionando a Supabase Storage...`);
-      return res.redirect(302, signedData.signedUrl);
-    }
-
-    if (signedErr) {
-      console.warn(`[api/reportes] Error obteniendo URL firmada en Supabase:`, signedErr.message);
-    }
-  } catch (err) {
-    console.error(`[api/reportes] Error conectando a Supabase para obtener el PDF:`, err.message);
+  const reportId = parts[2].slice(0, -4);
+  const supabase = createAdminClient();
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!validResourceSignature("/reportes/" + parts.join("/"), exp, firma)) {
+    const access = await projectAccess(req, res, supabase);
+    if (!access) return;
+    if (!(await requireProjectRecord(supabase, res, {
+      table: "reportes_diarios", id: reportId, projectIds: access.projectIds,
+      column: "proyecto_registro",
+    }))) return;
   }
 
-  // 2. Fallback: Buscar localmente en el disco del servidor (si por algún motivo falló Supabase)
-  try {
-    const localFilePath = path.join(process.cwd(), "public", "reportes", anio, mes, fileName);
-    console.log(`[api/reportes] Buscando reporte local de respaldo en: ${localFilePath}`);
+  const sendPdf = (data) => {
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", 'inline; filename="' + parts[2] + '"');
+    return res.status(200).send(data);
+  };
 
-    if (fs.existsSync(localFilePath)) {
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `inline; filename="${fileName}"`);
-      const fileStream = fs.createReadStream(localFilePath);
-      return fileStream.pipe(res);
+  for (const dir of [".reportes", "public/reportes"]) {
+    try {
+      const pdf = await fs.promises.readFile(path.join(process.cwd(), dir, ...parts));
+      return sendPdf(pdf);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        console.error("[api/reportes] Error leyendo respaldo local:", error.code);
+      }
     }
-  } catch (localErr) {
-    console.error(`[api/reportes] Error al intentar leer el PDF local de respaldo:`, localErr.message);
   }
 
-  // 3. Si no existe en la nube ni localmente
-  return res.status(404).json({ error: "El archivo del reporte diario no fue encontrado." });
+  const storagePath = "reportes/" + parts.join("/");
+  const legacyBucket = process.env.SUPABASE_STORAGE_BUCKET || "evidencias-montaje";
+  for (const bucket of ["reportes-privados", legacyBucket]) {
+    const { data } = await supabase.storage.from(bucket).download(storagePath);
+    if (data) return sendPdf(Buffer.from(await data.arrayBuffer()));
+  }
+  return res.status(404).json({ error: "El archivo del reporte no fue encontrado" });
 }

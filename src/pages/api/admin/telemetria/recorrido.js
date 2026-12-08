@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../../lib/supabase-server";
+import { projectAccess, limitProjects, limitHistoricalEquipment, projectWithin } from "../../../../lib/web-access-server";
 import { formatearPatente, clasificarTipoEquipo } from "../../../../lib/telemetriaUtils";
 
 export default async function handler(req, res) {
@@ -7,38 +8,47 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { requested: req.query.proyecto_id });
+  if (!access) return;
   const { patente, fecha, desde, hasta, action } = req.query;
 
   // Si se solicita la lista de equipos disponibles para el selector
   if (action === "lista_equipos") {
     try {
       const [{ data: eqList, error: errList }, { data: proyList }] = await Promise.all([
-        supabase
-          .schema("maquinaria")
+        limitHistoricalEquipment(supabase
           .from("equipos")
-          .select("id, patente, codigo_interno, descripcion_equipo, tipo, categoria, marca, modelo, proyecto_actual_id, proyectos(id, nombre_proyecto, codigo_cc)")
+          .select("id, patente, codigo_interno, descripcion_equipo, tipo, categoria, marca, modelo, proyecto_actual_id, proyectos_historial, proyectos(id, nombre_proyecto, codigo_cc)")
           .not("patente", "is", null)
-          .order("codigo_interno", { ascending: true }),
-        supabase
+          .order("codigo_interno", { ascending: true }), access.projectIds),
+        limitProjects(supabase
           .schema("maquinaria")
           .from("proyectos")
           .select("id, nombre_proyecto, codigo_cc, activa")
-          .order("nombre_proyecto", { ascending: true }),
+          .order("nombre_proyecto", { ascending: true }), "id", access.projectIds),
       ]);
 
       if (errList) throw errList;
 
+      const proyectosPorId = new Map((proyList || []).map(p => [p.id, p]));
       return res.status(200).json({
         success: true,
-        equipos: (eqList || []).map((e) => ({
+        equipos: (eqList || []).map(({proyectos: _current, proyectos_historial, ...e}) => {
+          const periodos = (proyectos_historial || []).filter(id => projectWithin(access.projectIds, id));
+          const projectId = periodos.includes(e.proyecto_actual_id) ? e.proyecto_actual_id : (periodos[0] || null);
+          const proyecto = proyectosPorId.get(projectId);
+          return {
           ...e,
+          proyecto_actual_id: projectId,
+          proyectos_historial: periodos,
           patente_raw: e.patente,
           patente: formatearPatente(e.patente),
           tipo_clasificado: clasificarTipoEquipo(e),
-          proyecto_id: e.proyecto_actual_id,
-          proyecto_nombre: e.proyectos?.nombre_proyecto || "Sin Asignar",
-          proyecto_cc: e.proyectos?.codigo_cc || "",
-        })),
+          proyecto_id: projectId,
+          proyecto_nombre: proyecto?.nombre_proyecto || "Sin Asignar",
+          proyecto_cc: proyecto?.codigo_cc || "",
+          };
+        }),
         proyectos: proyList || [],
       });
     } catch (err) {
@@ -57,60 +67,47 @@ export default async function handler(req, res) {
 
   try {
     // 1. Obtener datos del equipo
-    const { data: equipoRows } = await supabase
+    const catalog = supabase
       .schema("maquinaria")
       .from("equipos")
       .select("*, proyectos(nombre_proyecto, codigo_cc)")
-      .or(`patente.ilike.%${patNorm}%,codigo_interno.ilike.%${patNorm}%,skynav_identificador.ilike.%${patNorm}%`)
-      .limit(1);
+      .or(`patente.ilike.${patNorm},patente.ilike.${formatearPatente(patNorm)},codigo_interno.ilike.%${patNorm}%,skynav_identificador.ilike.${patNorm}`)
+      .limit(25);
+    const { data: equipoRows } = await limitHistoricalEquipment(catalog, access.projectIds);
+    const exactMatch = equipoRows?.find(row => [row.patente, row.codigo_interno, row.skynav_identificador].some(
+      value => value && String(value).replace(/[^a-zA-Z0-9]/g, "").toUpperCase() === patNorm
+    ));
+    if (access.projectIds && !exactMatch) {
+      return res.status(404).json({ success: false, error: "Equipo no encontrado" });
+    }
+    const equipo = exactMatch || equipoRows?.[0] || null;
 
-    const equipo = equipoRows && equipoRows.length > 0 ? equipoRows[0] : null;
-
-    // 2. Consultar puntos de alta resolución en telemetria_posiciones (cargados vía CSV)
-    const desdeISO = `${fDesde}T00:00:00-03:00`;
-    const hastaISO = `${fHasta}T23:59:59-03:00`;
-
-    const { data: puntosRaw } = await supabase
-      .schema("maquinaria")
-      .from("telemetria_posiciones")
-      .select("fecha_hora, latitud, longitud, velocidad, rumbo, estado, odometro, lugar")
-      .eq("patente", patNorm)
-      .gte("fecha_hora", desdeISO)
-      .lte("fecha_hora", hastaISO)
-      .order("fecha_hora", { ascending: true })
-      .limit(8000);
-
-    // 3. Consultar viajes estructurados en telemetria_viajes
-    const { data: viajesRaw } = await supabase
-      .schema("maquinaria")
-      .from("telemetria_viajes")
-      .select("*")
-      .eq("patente", patNorm)
-      .gte("fecha", fDesde)
-      .lte("fecha", fHasta)
-      .order("fecha", { ascending: true })
-      .order("hora_inicio", { ascending: true });
-
-    // 3.1 Consultar rango de fechas con datos GPS en CSV para esta patente
-    const { data: posMin } = await supabase
-      .schema("maquinaria")
-      .from("telemetria_posiciones")
-      .select("fecha_hora")
-      .eq("patente", patNorm)
-      .order("fecha_hora", { ascending: true })
-      .limit(1);
-
-    const { data: posMax } = await supabase
-      .schema("maquinaria")
-      .from("telemetria_posiciones")
-      .select("fecha_hora")
-      .eq("patente", patNorm)
-      .order("fecha_hora", { ascending: false })
-      .limit(1);
-
-    const tieneGpsCsv = Boolean(posMin && posMin.length > 0);
-    const fechaMinCsv = posMin?.[0]?.fecha_hora ? posMin[0].fecha_hora.slice(0, 10) : null;
-    const fechaMaxCsv = posMax?.[0]?.fecha_hora ? posMax[0].fecha_hora.slice(0, 10) : null;
+    // Los puntos usan el día local de Chile, incluso durante el horario de invierno.
+    const forVehicle = query => access.projectIds
+      ? limitProjects(query.eq("equipo_id", exactMatch.id), "proyecto_registro", access.projectIds)
+      : query.eq("patente", patNorm);
+    const csvPositions = () => forVehicle(supabase.from("telemetria_posiciones")
+      .select("fecha_hora, fecha_local_chile, latitud, longitud, velocidad, rumbo, estado, ignicion, odometro, lugar, proyecto_registro"));
+    const trips = forVehicle(supabase.from("telemetria_viajes").select("*, proyecto_registro"))
+      .gte("fecha", fDesde).lte("fecha", fHasta).order("fecha").order("hora_inicio");
+    const [positions, journeys, firstCsv, lastCsv] = await Promise.all([
+      csvPositions().gte("fecha_local_chile", fDesde).lte("fecha_local_chile", fHasta).order("fecha_hora").limit(8000),
+      trips,
+      csvPositions().order("fecha_hora").limit(1),
+      csvPositions().order("fecha_hora", { ascending: false }).limit(1),
+    ]);
+    for (const result of [positions, journeys, firstCsv, lastCsv]) if (result.error) throw result.error;
+    const puntosRaw = positions.data || [];
+    const viajesRaw = journeys.data || [];
+    const tieneGpsCsv = Boolean(firstCsv.data?.length);
+    const fechaMinCsv = firstCsv.data?.[0]?.fecha_local_chile || null;
+    const fechaMaxCsv = lastCsv.data?.[0]?.fecha_local_chile || null;
+    const proyectosRecorrido = [...new Set([...puntosRaw, ...viajesRaw].map(row => row.proyecto_registro).filter(Boolean))];
+    let nombreObra = null;
+    if (proyectosRecorrido.length === 1) {
+      const { data: obra } = await supabase.from("proyectos").select("nombre_proyecto").eq("id", proyectosRecorrido[0]).maybeSingle();
+      nombreObra = obra?.nombre_proyecto || null;
+    }
 
     let puntos = [];
     let fuentePuntos = "CSV_POSICIONES";
@@ -366,9 +363,9 @@ export default async function handler(req, res) {
             tipo: equipo.tipo,
             categoria: equipo.categoria,
             proveedor: equipo.proveedor,
-            proyecto: equipo.proyectos?.nombre_proyecto || "Sin proyecto asignado",
-            ultimo_odometro: equipo.ultimo_odometro,
-            ultimo_horometro: equipo.ultimo_horometro,
+            proyecto: nombreObra || (proyectosRecorrido.length > 1 ? "Varias obras" : null),
+            ultimo_odometro: projectWithin(access.projectIds, equipo.proyecto_actual_id) ? equipo.ultimo_odometro : null,
+            ultimo_horometro: projectWithin(access.projectIds, equipo.proyecto_actual_id) ? equipo.ultimo_horometro : null,
             imagen_url: equipo.imagen_url,
           }
         : null,

@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../../lib/supabase-client";
 import React, { useState, useEffect } from "react";
 import { X, Clock, Calendar, User, FileText, CheckCircle2, Coffee, AlertTriangle, RefreshCw } from "lucide-react";
 
@@ -43,7 +44,7 @@ export default function HistorialModal({ equipo, onClose }) {
       setLoading(true);
       setError(null);
       try {
-        const r = await fetch(`/api/equipos/historial?id=${equipo.id}`);
+        const r = await fetchWithWebSession(`/api/equipos/historial?id=${equipo.id}`);
         const json = await r.json();
         if (json.success) {
           setData(json.data || []);

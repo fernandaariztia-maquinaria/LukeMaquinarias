@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   RefreshCw, Calendar, ChevronLeft, ChevronRight,
@@ -630,7 +631,7 @@ function ModalAsignacion({ data, especialidades, equiposList, onConfirm, onClose
     setLoadingTareas(true);
     setSelectedTaskObj(null);
     setFiltroSemanaModal("TODAS");
-    fetch(`/api/pod/actividades?especialidad_id=${form.especialidad_id}`)
+    fetchWithWebSession(`/api/pod/actividades?especialidad_id=${form.especialidad_id}`)
       .then(r => r.json())
       .then(j => {
         if (j.success) setTareasModal(j.data || []);
@@ -1176,7 +1177,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
     try {
       const params = new URLSearchParams({ fecha: fechaPOD });
       if (proyectoActivoId) params.set("proyecto_id", proyectoActivoId);
-      const r = await fetch(`/api/pod/bloques?${params}`);
+      const r = await fetchWithWebSession(`/api/pod/bloques?${params}`);
       const json = await r.json();
       if (json.success) setBloques(json.data || []);
     } catch (e) { console.error(e); }
@@ -1187,7 +1188,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
   const cargarParticipantes = useCallback(async () => {
     if (!proyectoActivoId) return;
     try {
-      const r = await fetch(`/api/pod/sesion?fecha=${fechaPOD}&proyecto_id=${proyectoActivoId}`);
+      const r = await fetchWithWebSession(`/api/pod/sesion?fecha=${fechaPOD}&proyecto_id=${proyectoActivoId}`);
       const json = await r.json();
       if (json.success) setParticipantes(json.data || []);
     } catch {}
@@ -1264,7 +1265,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
       hora_fin: horaStr(finMin) + ":00",
     }));
     if (!preview) {
-      fetch("/api/pod/bloques", {
+      fetchWithWebSession("/api/pod/bloques", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1280,7 +1281,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
   const handleDeleteBloque = async (id) => {
     setSaving(true);
     try {
-      const r = await fetch(`/api/pod/bloques?id=${id}`, { method: "DELETE" });
+      const r = await fetchWithWebSession(`/api/pod/bloques?id=${id}`, { method: "DELETE" });
       const json = await r.json();
       if (json.success) { showMsg("✅ Bloque eliminado"); cargarBloques(); }
       else showMsg(`❌ ${json.error}`, false);
@@ -1320,7 +1321,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
   // ── Desconectar supervisor ──
   const handleDesconectar = async (participante) => {
     try {
-      await fetch(`/api/pod/sesion?fecha=${fechaPOD}&proyecto_id=${proyectoActivoId}&personal_id=${participante.personal?.id}`, {
+      await fetchWithWebSession(`/api/pod/sesion?fecha=${fechaPOD}&proyecto_id=${proyectoActivoId}&personal_id=${participante.personal?.id}`, {
         method: "DELETE"
       });
       cargarParticipantes();
@@ -1333,7 +1334,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
   const handleConfirmDrop = async (formData) => {
     setSaving(true);
     try {
-      const r = await fetch("/api/pod/bloques", {
+      const r = await fetchWithWebSession("/api/pod/bloques", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
@@ -1356,7 +1357,7 @@ export default function PlanificacionPodTab({ hookProps, currentUser, setCurrent
     if (!window.confirm(`¿Cerrar e inicializar el POD para el ${formatFecha(fechaPOD)}?\n\nSe enviará el resumen de asignaciones por WhatsApp a cada supervisor con equipos planificados.`)) return;
     setEnviandoPOD(true);
     try {
-      const r = await fetch("/api/pod/finalizar", {
+      const r = await fetchWithWebSession("/api/pod/finalizar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fecha: fechaPOD, proyecto_id: proyectoActivoId })

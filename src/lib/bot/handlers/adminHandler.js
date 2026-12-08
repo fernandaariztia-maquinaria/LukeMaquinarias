@@ -1,3 +1,4 @@
+import { signedResourcePath } from "../../report-access-link";
 import { enviarMensajeWhatsApp, guardarMensajeChat, cargarHistorialGemini } from "../services/messageService";
 import { iniciarRegistroProduccionSupervisor } from "../services/podConsultaService";
 import { formatFechaHoraChile } from "../../timeUtils";
@@ -658,8 +659,8 @@ async function responderConsultaSupervisorFallback(supabase, personal, rawMessag
       `• _"¿Quiénes están trabajando hoy?"_`,
       `• _"Mantenciones ejecutadas"_ / _"Lista de supervisores y operadores"_`,
       ``,
-      `🌐 *Formulario de Producción:* ${baseUrl}/supervisor/actividades?supervisor_id=${personal.id}`,
-      `🌐 *Sala POD en vivo:* ${baseUrl}/pod-publico`,
+      `🌐 *Formulario de Producción:* ${baseUrl}${signedResourcePath("/supervisor/actividades?supervisor_id=" + personal.id)}`,
+      `🌐 *Sala POD en vivo:* ${baseUrl}${personal.proyecto_actual_id ? signedResourcePath("/pod-publico?proyecto_id=" + personal.proyecto_actual_id) : "/pod-publico"}`,
     ].join("\n");
   }
 
@@ -803,7 +804,7 @@ async function responderConsultaSupervisorFallback(supabase, personal, rawMessag
       ``,
       `➕ *¿Deseas registrar tu producción ahora?*`,
       `• Escribe *"REGISTRAR PRODUCCIÓN"* aquí en WhatsApp para reportar cada actividad con su *Id 3WL*, *Cantidad (m3, m2, Kg, Ton, ml, un)*, *Izajes/Movimientos* y *Horómetro (hrs)*.`,
-      `• O usa la planilla web multicelda: ${baseUrl}/supervisor/actividades?supervisor_id=${personal.id}`
+      `• O usa la planilla web multicelda: ${baseUrl}${signedResourcePath("/supervisor/actividades?supervisor_id=" + personal.id)}`
     );
     return lines.join("\n");
   }
@@ -912,7 +913,7 @@ async function responderConsultaSupervisorFallback(supabase, personal, rawMessag
       }
     }
 
-    lines.push(``, `🌐 *Ver detalle completo en vivo:* ${baseUrl}/pod-publico`);
+    lines.push(``, `🌐 *Ver detalle completo en vivo:* ${baseUrl}${personal.proyecto_actual_id ? signedResourcePath("/pod-publico?proyecto_id=" + personal.proyecto_actual_id) : "/pod-publico"}`);
     return lines.join("\n");
   }
 
@@ -985,7 +986,7 @@ async function responderConsultaSupervisorFallback(supabase, personal, rawMessag
       const eqDesc = b.equipos?.descripcion_equipo || "";
       const esp = b.especialidades?.nombre_oficial || "";
       const act = b.actividad_especifica || "Pendiente de registrar producción";
-      const linkProd = `${baseUrl}/supervisor/actividades?bloque_id=${b.id}`;
+      const linkProd = `${baseUrl}${signedResourcePath("/supervisor/actividades?bloque_id=" + b.id)}`;
       lines.push(
         ``,
         `🔧 *${ini}–${fin}* | *${eqCodigo}${eqPatente}*`,

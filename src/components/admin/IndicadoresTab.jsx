@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../lib/supabase-client";
 import React, { useState, useEffect, useCallback } from "react";
 import { ChevronLeft, ChevronRight, TrendingUp, AlertTriangle } from "lucide-react";
 
@@ -49,7 +50,7 @@ export default function IndicadoresTab({ currentUser }) {
     try {
       const params = new URLSearchParams({ semanas: "4", fecha: fechaRef });
       if (proyectoActivoId) params.set("proyecto_id", proyectoActivoId);
-      const r = await fetch(`/api/indicadores/fd-fu?${params}`);
+      const r = await fetchWithWebSession(`/api/indicadores/fd-fu?${params}`);
       const json = await r.json();
       if (json.success) {
         setData(json.data || []);

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import Head from "next/head";
 import { Lock, Loader2, Key, Mail } from "lucide-react";
 import { createBrowserClient } from "../../../lib/supabase-client";
+import { ADMIN_GENERAL_EMAIL, SPENCE_PROJECT_ID, authorizedProjects } from "../../../lib/web-access";
 
 const STORAGE_KEY_USER = "luke_user";
 
@@ -40,8 +41,8 @@ export default function AdminAuthWrapper({ children }) {
       }
     }
 
-    // 1. Caso especial: cristianluke@gmail.com siempre es Administrador General
-    if (cleanEmail === "cristianluke@gmail.com") {
+    // 1. Caso especial: la cuenta del Administrador General puede estar sin ficha.
+    if (cleanEmail === ADMIN_GENERAL_EMAIL) {
       try {
         const { data: persona } = await supabase
           .from("personal")
@@ -81,38 +82,21 @@ export default function AdminAuthWrapper({ children }) {
         .maybeSingle();
 
       if (persona && persona.activo) {
-        const esAdmin = persona.rol === "Administrador";
 
-        // Proyectos permitidos por perfil (ej: Juan Carlos Ovalle -> Spence EIMI00418 y Andina EIMI00413)
-        let proyectosPermitidos = null;
-        let codigosCcPermitidos = null;
-
-        const esJuanCarlosOvalle =
-          cleanEmail === "jcovalle@eimontajes.cl" ||
-          (persona.nombre_completo && persona.nombre_completo.toLowerCase().includes("ovalle"));
-
-        if (esJuanCarlosOvalle) {
-          proyectosPermitidos = [
-            "a5f2e764-582d-4746-8f73-9f799d6e6a42", // Spence (EIMI00418)
-            "59afe319-7567-4552-bd9d-b0d313dd1072", // Andina (EIMI00413)
-          ];
-          codigosCcPermitidos = ["EIMI00418", "EIMI00413"];
-        }
+        const proyectosPermitidos = authorizedProjects(cleanEmail, persona.proyecto_actual_id);
+        const codigosCcPermitidos = proyectosPermitidos.length > 1 ? ["EIMI00418", "EIMI00413"] : null;
 
         let projIdFinal = persona.proyecto_actual_id || null;
         let projFinal = persona.proyectos || null;
 
-        if (proyectosPermitidos) {
+        if (proyectosPermitidos.length > 1) {
           if (savedProjId && (proyectosPermitidos.includes(savedProjId) || savedProjId === proyectosPermitidos.join(","))) {
             projIdFinal = savedProjId;
             projFinal = savedProj || persona.proyectos || null;
           } else if (!proyectosPermitidos.includes(projIdFinal)) {
-            projIdFinal = proyectosPermitidos[0]; // Spence por defecto
+            projIdFinal = SPENCE_PROJECT_ID; // Spence por defecto
             projFinal = null;
           }
-        } else if (esAdmin && savedProjId) {
-          projIdFinal = savedProjId;
-          projFinal = savedProj || persona.proyectos || null;
         }
 
         return {
@@ -171,8 +155,11 @@ export default function AdminAuthWrapper({ children }) {
             setIsAuthenticated(true);
             setCurrentUser(prev => {
               // Si ya había un proyecto seleccionado en memoria, preservarlo
-              const projId = prev?.proyecto_actual_id || user.proyecto_actual_id;
-              const proj = prev?.proyecto || user.proyecto;
+              const previousProject = prev?.proyecto_actual_id;
+              const keepPrevious = prev?.email === user.email && previousProject &&
+                (!user.proyectos_permitidos || previousProject.split(",").every(id => user.proyectos_permitidos.includes(id)));
+              const projId = keepPrevious ? previousProject : user.proyecto_actual_id;
+              const proj = keepPrevious ? prev.proyecto : user.proyecto;
               const merged = { ...user, proyecto_actual_id: projId, proyecto: proj };
               localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(merged));
               return merged;

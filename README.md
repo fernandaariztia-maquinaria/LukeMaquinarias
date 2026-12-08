@@ -26,6 +26,8 @@ npm run dev        # levanta en http://localhost:3020
 
 Variables en `.env.local` (no versionado): Supabase, `GEMINI_API_KEY`, `WA_BRIDGE_SECRET`.
 
+Para habilitar EIMIPLANNER, configura `EIMIPLANNER_USER` y `EIMIPLANNER_PASSWORD`. Para habilitar SKYNAV, configura `SKYNAV_API_TOKEN`. Usa `.env.local` en desarrollo y las variables del proceso en despliegue. El script `scripts/sync-telemetria-diaria.js` también lee `.env.local`. Consulta `.env.local.example` para las opciones de URL, empresa y ruta.
+
 ## Deploy (lukeserver)
 
 Push-to-Deploy automático: `git push origin main` → webhook (puerto 9000) → pull + build + `pm2 restart luke-equipos-prod`.

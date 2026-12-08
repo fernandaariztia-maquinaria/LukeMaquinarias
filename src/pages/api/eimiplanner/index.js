@@ -1,3 +1,6 @@
+import { projectAccess } from "../../../lib/web-access-server";
+import { SPENCE_PROJECT_ID } from "../../../lib/web-access";
+import { createAdminClient } from "../../../lib/supabase-server";
 import {
   getProyectoSpence,
   getAllLookahead,
@@ -27,6 +30,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, message: "Método no permitido" });
   }
 
+  const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, {requested: SPENCE_PROJECT_ID});
+  if (!access) return;
   const { section = "summary", refresh = "false", page = "1" } = req.query;
   const forceRefresh = refresh === "true";
   const now = Date.now();

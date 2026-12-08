@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Head from "next/head";
+import { fetchWithWebSession } from "../lib/supabase-client";
 import { useRouter } from "next/router";
 import {
   Calendar,
@@ -159,6 +160,10 @@ export default function PodPublicoPage() {
   const [copied, setCopied] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [nowMin, setNowMin] = useState(null);
+  const [accessError, setAccessError] = useState(false);
+  const { exp, firma, proyecto_id: signedProject } = router.query;
+  const hasLink = typeof exp === "string" && typeof firma === "string" && typeof signedProject === "string";
+  const request = hasLink ? fetch : fetchWithWebSession;
 
   // Hora actual en Chile para el indicador "Disponible ahora" y línea de tiempo en vivo
   useEffect(() => {
@@ -189,19 +194,31 @@ export default function PodPublicoPage() {
 
   // Cargar catálogos base (proyectos, equipos, especialidades)
   const cargarCatalogos = useCallback(async () => {
+    if (!router.isReady) return;
     try {
-      const [jProy, jEq, jEsp] = await Promise.all([
-        fetch("/api/proyectos").then(r => r.json()).catch(() => ({ data: [] })),
-        fetch("/api/equipos?limit=500").then(r => r.json()).catch(() => ({ data: [] })),
+      const params = new URLSearchParams({ vista: "disponibilidad" });
+      if (hasLink) {
+        params.set("proyecto_id", signedProject);
+        params.set("exp", exp);
+        params.set("firma", firma);
+      }
+      const [proy, eq, jEsp] = await Promise.all([
+        request(`/api/proyectos?${params}`),
+        request(`/api/equipos?${params}`),
         fetch("/api/especialidades").then(r => r.json()).catch(() => ({ data: [] })),
       ]);
+      if (!proy.ok || !eq.ok) throw new Error("Disponibilidad fuera del alcance");
+      const [jProy, jEq] = await Promise.all([proy.json(), eq.json()]);
       setProyectos(jProy.data || []);
       setEquipos(jEq.data || []);
       setEspecialidades(jEsp.data || []);
+      setAccessError(false);
     } catch (e) {
-      console.error(e);
+      setAccessError(true);
+      setProyectos([]);
+      setEquipos([]);
     }
-  }, []);
+  }, [router.isReady, hasLink, signedProject, exp, firma, request]);
 
   useEffect(() => {
     cargarCatalogos();
@@ -209,22 +226,31 @@ export default function PodPublicoPage() {
 
   // Cargar bloques POD
   const cargarBloques = useCallback(async (silent = false) => {
+    if (!router.isReady) return;
     if (!silent) setLoading(true);
     try {
-      const params = new URLSearchParams({ fecha });
-      if (proyectoId) params.set("proyecto_id", proyectoId);
-      const r = await fetch(`/api/pod/bloques?${params.toString()}`);
+      const params = new URLSearchParams({ fecha, vista: "disponibilidad" });
+      if (hasLink) {
+        params.set("proyecto_id", signedProject);
+        params.set("exp", exp);
+        params.set("firma", firma);
+      } else if (proyectoId) {
+        params.set("proyecto_id", proyectoId);
+      }
+      const r = await request(`/api/pod/bloques?${params.toString()}`);
       const json = await r.json();
       if (json.success) {
         setBloques(json.data || []);
         setLastUpdated(new Date());
+      } else {
+        setBloques([]);
       }
     } catch (err) {
-      console.error("Error cargando bloques POD públicos:", err);
+      setBloques([]);
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [fecha, proyectoId]);
+  }, [fecha, proyectoId, router.isReady, hasLink, signedProject, exp, firma, request]);
 
   useEffect(() => {
     cargarBloques(false);
@@ -321,7 +347,13 @@ export default function PodPublicoPage() {
     if (typeof window === "undefined") return;
     const url = new URL("/pod-publico", window.location.origin);
     url.searchParams.set("fecha", fecha);
-    if (proyectoId) url.searchParams.set("proyecto_id", proyectoId);
+    if (hasLink) {
+      url.searchParams.set("proyecto_id", signedProject);
+      url.searchParams.set("exp", exp);
+      url.searchParams.set("firma", firma);
+    } else if (proyectoId) {
+      url.searchParams.set("proyecto_id", proyectoId);
+    }
     navigator.clipboard.writeText(url.toString()).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
@@ -331,6 +363,14 @@ export default function PodPublicoPage() {
   const hours = Array.from({ length: HORAS_TOTAL + 1 }, (_, i) => HORA_INI + i);
   const esHoy = fecha === hoy;
   const showNowLine = esHoy && nowMin !== null && nowMin >= HORA_INI * 60 && nowMin <= HORA_FIN * 60;
+
+  if (accessError) {
+    return <main style={{ margin: "3rem auto", maxWidth: 520, padding: "1rem" }}>
+      <h1>Disponibilidad de equipos</h1>
+      <p>Inicia sesión en LukeEquipos o abre un enlace vigente de tu obra enviado por WhatsApp.</p>
+      <a href="/admin-maquinaria">Ir a la consola</a>
+    </main>;
+  }
 
   return (
     <>
@@ -580,6 +620,7 @@ export default function PodPublicoPage() {
                 <Building2 size={14} color="#10b981" />
                 <select
                   value={proyectoId}
+                  disabled={hasLink}
                   onChange={e => setProyectoId(e.target.value)}
                   style={{ background: "transparent", border: "none", color: "#f8fafc", fontSize: "12px", fontWeight: 600, outline: "none", cursor: "pointer" }}
                 >

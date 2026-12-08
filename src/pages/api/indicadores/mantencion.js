@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, limitProjects } from "../../../lib/web-access-server";
 
 // Defaults del procedimiento cuando el equipo no tiene tolerancia_pm configurada.
 const TOLERANCIA_DEFAULT_HORAS = 50;
@@ -59,7 +60,9 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
-  const { proyecto_id, equipo_id } = req.query;
+  const access = await projectAccess(req, res, supabase, {roles: ["Administrador", "Jefe de Area"], requested: req.query.proyecto_id});
+  if (!access) return;
+  const { equipo_id } = req.query;
 
   try {
     let queryEquipos = supabase
@@ -67,7 +70,7 @@ export default async function handler(req, res) {
       .select("id, codigo_interno, descripcion_equipo, tipo_seguimiento, ultimo_horometro, ultimo_odometro, pm1_umbral, pm2_umbral, pm3_umbral, pm4_umbral, tolerancia_pm, proyecto_actual_id")
       .not("pm1_umbral", "is", null);
 
-    if (proyecto_id) queryEquipos = queryEquipos.eq("proyecto_actual_id", proyecto_id);
+    queryEquipos = limitProjects(queryEquipos, "proyecto_actual_id", access.projectIds);
     if (equipo_id) queryEquipos = queryEquipos.eq("id", equipo_id);
 
     const { data: equiposList, error: errEquipos } = await queryEquipos;

@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../../lib/supabase-server";
+import { projectAccess, limitHistoricalEquipment, limitProjects, projectWithin } from "../../../../lib/web-access-server";
 import { formatearPatente, clasificarTipoEquipo } from "../../../../lib/telemetriaUtils";
 
 export default async function handler(req, res) {
@@ -7,12 +8,13 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { requested: req.query.proyecto_id });
+  if (!access) return;
   const {
     action,
     fecha,
     desde,
     hasta,
-    proyecto_id,
     equipo_id,
     patente,
     origen,
@@ -21,28 +23,30 @@ export default async function handler(req, res) {
     offset = 0,
   } = req.query;
 
+  const projectIds = access.projectIds;
   try {
     // 1. Obtener todas las fechas distintas, proyectos y equipos disponibles
-    const [{ data: fechasRaw }, { data: proyectosRaw }, { data: equiposRaw }] = await Promise.all([
-      supabase.schema("maquinaria").from("telemetria_fechas_disponibles").select("fecha"),
+    const [{ data: fechasRaw, error: fechasError }, { data: proyectosRaw }, { data: equiposRaw }] = await Promise.all([
+      projectIds ? supabase.rpc("fechas_telemetria_por_obra", { p_proyectos: projectIds }) : supabase.from("telemetria_fechas_disponibles").select("fecha"),
       supabase
         .schema("maquinaria")
         .from("proyectos")
         .select("id, nombre_proyecto, codigo_cc, activa")
         .order("nombre_proyecto", { ascending: true }),
-      supabase
-        .schema("maquinaria")
+      limitHistoricalEquipment(supabase
         .from("equipos")
         .select(
-          "id, codigo_interno, patente, descripcion_equipo, tipo, categoria, proyecto_actual_id, proyecto:proyectos(id, nombre_proyecto, codigo_cc)"
-        ),
+          "id, codigo_interno, patente, descripcion_equipo, tipo, categoria, proyecto_actual_id, proyecto:proyectos(id, nombre_proyecto, codigo_cc), latitud_actual, longitud_actual, ultima_ubicacion_fecha, proyecto_ultima_ubicacion"
+        ), projectIds),
     ]);
 
-    const fechasUnicas = (fechasRaw || []).map((f) => f.fecha);
+    const proyectos = (proyectosRaw || []).filter(p => !access.actor.projectIds || access.actor.projectIds.includes(p.id));
+    if (fechasError) throw fechasError;
+    const todosEquipos = equiposRaw || [];
+    const fechasUnicas = (fechasRaw || []).map(row => row.fecha);
+    const proyectosPorId = new Map(proyectos.map(p => [p.id, p]));
     const fechaMin = fechasUnicas[fechasUnicas.length - 1] || "2026-10-01";
     const fechaMax = fechasUnicas[0] || new Date().toISOString().slice(0, 10);
-    const proyectos = proyectosRaw || [];
-    const todosEquipos = equiposRaw || [];
 
     // Mapa por patente normalizada (sin guiones ni espacios) para enriquecer viajes sin equipo_id
     const normPatente = (p) => String(p || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
@@ -70,11 +74,10 @@ export default async function handler(req, res) {
     }
 
     if (action === "mapa") {
-      const filtroProyMapa = proyecto_id && proyecto_id !== "ALL" ? String(proyecto_id).trim() : null;
       let qMapa = supabase
         .schema("maquinaria")
         .from("telemetria_viajes")
-        .select("*")
+        .select("*, proyecto_registro")
         .not("latitud_fin", "is", null)
         .order("fecha", { ascending: false })
         .order("hora_fin", { ascending: false })
@@ -87,6 +90,7 @@ export default async function handler(req, res) {
         if (hasta) qMapa = qMapa.lte("fecha", hasta);
       }
 
+      qMapa = limitProjects(qMapa, "proyecto_registro", projectIds);
       const { data: viajesMapaRaw, error: errMapa } = await qMapa;
       if (errMapa) throw errMapa;
 
@@ -99,11 +103,9 @@ export default async function handler(req, res) {
         if (!latFin || !lngFin) continue;
 
         const eq = (v.equipo_id && equipoPorId.get(v.equipo_id)) || equipoPorPatente.get(normPatente(v.patente)) || null;
-        if (filtroProyMapa && eq?.proyecto_actual_id !== filtroProyMapa) {
-          continue;
-        }
 
-        const unitKey = eq?.id || normPatente(v.patente) || v.id;
+        const origin = v.proyecto_registro || null;
+        const unitKey = (eq?.id || normPatente(v.patente) || v.id) + ":" + (origin || "sin-obra");
         const esCan = v.origen_km === "CAN" || v.origen_combustible === "CAN" || Number(v.litros_can) > 0;
 
         if (!unidadesMap.has(unitKey)) {
@@ -116,8 +118,8 @@ export default async function handler(req, res) {
             tipo: eq?.tipo || v.subtipo_skynav || "Flota",
             categoria: eq?.categoria || "Maquinaria / Vehículo",
             estado_actual: eq?.estado_actual || "Equipo Operativo",
-            proyecto_actual_id: eq?.proyecto_actual_id || null,
-            proyecto: eq?.proyecto || null,
+            proyecto_actual_id: origin,
+            proyecto: proyectosPorId.get(origin) || null,
             latitud: latFin,
             longitud: lngFin,
             lugar_actual: v.lugar_fin || v.geocerca_fin || v.lugar_inicio || "Coordenadas registradas",
@@ -175,9 +177,11 @@ export default async function handler(req, res) {
       // Agregar también equipos de la tabla equipos que tengan latitud_actual/longitud_actual pero no viajes en el filtro actual
       if (!fecha) {
         for (const eq of todosEquipos) {
-          if (filtroProyMapa && eq.proyecto_actual_id !== filtroProyMapa) continue;
-          if (eq.latitud_actual && eq.longitud_actual && !unidadesMap.has(eq.id)) {
-            unidadesMap.set(eq.id, {
+          if (!projectWithin(projectIds, eq.proyecto_actual_id) ||
+              (projectIds && eq.proyecto_ultima_ubicacion !== eq.proyecto_actual_id)) continue;
+          const currentKey = eq.id + ":" + (eq.proyecto_actual_id || "sin-obra");
+          if (eq.latitud_actual && eq.longitud_actual && !unidadesMap.has(currentKey)) {
+            unidadesMap.set(currentKey, {
               id: eq.id,
               equipo_id: eq.id,
               patente: eq.patente || "S/P",
@@ -221,41 +225,7 @@ export default async function handler(req, res) {
     // Normalizar fechas para filtros
     const filtroDesde = fecha || desde || null;
     const filtroHasta = fecha || hasta || null;
-    const filtroProyecto = proyecto_id && proyecto_id !== "ALL" ? String(proyecto_id).trim() : null;
-
-    // Si hay filtro por proyecto, determinar los equipos e identificadores de patente asociados a ese proyecto
-    let proyectoEquipoIds = [];
-    let proyectoPatentes = [];
-    if (filtroProyecto) {
-      const eqsProyecto = todosEquipos.filter((e) => e.proyecto_actual_id === filtroProyecto);
-      proyectoEquipoIds = eqsProyecto.map((e) => e.id);
-      const patSet = new Set();
-      for (const e of eqsProyecto) {
-        if (e.patente) {
-          const clean = String(e.patente).trim().toUpperCase();
-          const noDash = normPatente(clean);
-          if (clean) patSet.add(clean);
-          if (noDash) patSet.add(noDash);
-          if (noDash.length === 6) {
-            patSet.add(`${noDash.slice(0, 4)}-${noDash.slice(4)}`);
-            patSet.add(`${noDash.slice(0, 2)}-${noDash.slice(2, 4)}-${noDash.slice(4)}`);
-          }
-        }
-        if (e.codigo_interno) {
-          const m = String(e.codigo_interno).match(/([A-Z]{2,4}[-\s]?\d{2,4})\s*$/i);
-          if (m) {
-            const rawP = m[1].trim().toUpperCase();
-            const noDash = normPatente(rawP);
-            patSet.add(rawP);
-            if (noDash) patSet.add(noDash);
-            if (noDash.length === 6) {
-              patSet.add(`${noDash.slice(0, 4)}-${noDash.slice(4)}`);
-            }
-          }
-        }
-      }
-      proyectoPatentes = Array.from(patSet);
-    }
+    const filtroProyecto = projectIds !== null;
 
     const aplicarFiltrosComunes = (q) => {
       let builder = q;
@@ -271,16 +241,7 @@ export default async function handler(req, res) {
       if (patente) {
         builder = builder.ilike("patente", `%${patente}%`);
       }
-      if (filtroProyecto) {
-        const orParts = [];
-        if (proyectoEquipoIds.length > 0) {
-          orParts.push(`equipo_id.in.(${proyectoEquipoIds.join(",")})`);
-        }
-        if (proyectoPatentes.length > 0) {
-          orParts.push(`patente.in.(${proyectoPatentes.map((p) => `"${p}"`).join(",")})`);
-        }
-        builder = builder.or(orParts.join(","));
-      }
+      builder = limitProjects(builder, "proyecto_registro", projectIds);
       if (origen) {
         if (origen.toUpperCase() === "CAN") {
           builder = builder.or("origen_km.eq.CAN,origen_combustible.eq.CAN,litros_can.gt.0");
@@ -309,20 +270,7 @@ export default async function handler(req, res) {
     };
 
     // Si se filtró por un proyecto que no tiene ningún equipo asignado, retornar vacío directo
-    if (filtroProyecto && proyectoEquipoIds.length === 0 && proyectoPatentes.length === 0) {
-      return res.status(200).json({
-        success: true,
-        total: 0,
-        limit: Number(limit) || 100,
-        offset: Number(offset) || 0,
-        fechas_disponibles: fechasUnicas,
-        fecha_min: fechaMin,
-        fecha_max: fechaMax,
-        proyectos,
-        kpis,
-        data: [],
-      });
-    }
+
 
     // 2. Calcular KPIs (por RPC si no hay filtro de proyecto, o agregando sobre los equipos del proyecto)
     if (!filtroProyecto) {
@@ -415,7 +363,7 @@ export default async function handler(req, res) {
       .from("telemetria_viajes")
       .select(
         `
-        *,
+        *, proyecto_registro,
         equipo:equipos!telemetria_viajes_equipo_id_fkey(
           id, codigo_interno, patente, descripcion_equipo, tipo, categoria, proyecto_actual_id,
           proyecto:proyectos(id, nombre_proyecto, codigo_cc)
@@ -444,7 +392,7 @@ export default async function handler(req, res) {
       }
       return {
         ...v,
-        equipo: eq,
+        equipo: eq ? { ...eq, proyecto_actual_id: v.proyecto_registro || null, proyecto: proyectosPorId.get(v.proyecto_registro) || null } : null,
         patente_raw: v.patente,
         patente: formatearPatente(v.patente),
         tipo_clasificado: clasificarTipoEquipo(eq || v),

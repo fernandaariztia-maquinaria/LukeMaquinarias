@@ -1,4 +1,7 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, projectWithin, requireProjectRecord, limitProjects } from "../../../lib/web-access-server";
+import { validResourceSignature } from "../../../lib/report-access-link";
+import { SPENCE_PROJECT_ID } from "../../../lib/web-access";
 import { syncEimiplannerActivities } from "../../../lib/eimiplanner";
 
 /**
@@ -9,6 +12,39 @@ import { syncEimiplannerActivities } from "../../../lib/eimiplanner";
  */
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  res.setHeader("Cache-Control", "private, no-store");
+  const input = req.method === "GET" ? req.query : (req.body || {});
+  const { bloque_id: blockId, supervisor_id: supervisorId, equipo_id: equipmentId, exp, firma } = input;
+  const signedBlock = blockId && validResourceSignature("/supervisor/actividades?bloque_id=" + blockId, exp, firma);
+  const signedSupervisor = !blockId && supervisorId &&
+    validResourceSignature("/supervisor/actividades?supervisor_id=" + supervisorId, exp, firma);
+  let projectIds;
+
+  if (signedBlock) {
+    const { data: block } = await supabase.from("planificacion_bloques_pod")
+      .select("equipo_id, supervisor_id, equipos!inner(proyecto_actual_id)").eq("id", blockId).maybeSingle();
+    if (!block?.equipos?.proyecto_actual_id || (equipmentId && equipmentId !== block.equipo_id) ||
+        (supervisorId && supervisorId !== block.supervisor_id)) {
+      return res.status(404).json({ success: false, error: "Asignación no encontrada" });
+    }
+    projectIds = [block.equipos.proyecto_actual_id];
+  } else if (signedSupervisor) {
+    const { data: member } = await supabase.from("personal").select("proyecto_actual_id")
+      .eq("id", supervisorId).eq("activo", true).maybeSingle();
+    if (!member?.proyecto_actual_id) return res.status(404).json({ success: false, error: "Perfil no encontrado" });
+    projectIds = [member.proyecto_actual_id];
+  } else {
+    const access = await projectAccess(req, res, supabase);
+    if (!access) return;
+    projectIds = access.projectIds;
+  }
+
+  if (blockId && !(await requireProjectRecord(supabase, res, {
+    table: "planificacion_bloques_pod", id: blockId, projectIds,
+    column: "equipos.proyecto_actual_id", select: "id, equipos!inner(proyecto_actual_id)",
+  }))) return;
+  if (equipmentId && !(await requireProjectRecord(supabase, res, { table: "equipos", id: equipmentId, projectIds }))) return;
+  if (supervisorId && !(await requireProjectRecord(supabase, res, { table: "personal", id: supervisorId, projectIds }))) return;
 
   // ── GET ─────────────────────────────────────────────────────────────
   if (req.method === "GET") {
@@ -79,10 +115,11 @@ export default async function handler(req, res) {
         queryTareas = queryTareas.eq("especialidad_id", targetEspecialidadId);
       }
 
-      let { data: tareas, error: errTareas } = await queryTareas;
+      const puedeVerSpence = projectWithin(projectIds, SPENCE_PROJECT_ID);
+      let { data: tareas, error: errTareas } = puedeVerSpence ? await queryTareas : { data: [] };
 
       // Si no hay tareas para la especialidad, auto-sincronizar con EIMIPLANNER
-      if (!errTareas && (!tareas || tareas.length === 0)) {
+      if (puedeVerSpence && !errTareas && (!tareas || tareas.length === 0)) {
         try {
           await syncEimiplannerActivities(supabase, "418");
           const recheck = await supabase
@@ -148,7 +185,7 @@ export default async function handler(req, res) {
 
     try {
       // 1. Obtener proyecto del equipo si existe
-      let proyectoId = null;
+      let proyectoId = projectIds?.[0] || null;
       if (equipo_id) {
         const { data: eq } = await supabase
           .from("equipos")
@@ -161,12 +198,12 @@ export default async function handler(req, res) {
       // 2. Buscar reporte diario activo para asociar evento de jornada
       let reporteId = null;
       if (equipo_id) {
-        const { data: rep } = await supabase
+        const queryReport = supabase
           .from("reportes_diarios")
           .select("id")
           .eq("equipo_id", equipo_id)
-          .eq("fecha", fechaFinal)
-          .maybeSingle();
+          .eq("fecha", fechaFinal);
+        const { data: rep } = await limitProjects(queryReport, "proyecto_registro", projectIds).maybeSingle();
         reporteId = rep?.id || null;
       }
 

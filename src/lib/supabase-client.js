@@ -22,3 +22,11 @@ export function createBrowserClient() {
 
   return browserClient;
 }
+
+export async function fetchWithWebSession(endpoint, options = {}) {
+  const { data: { session } } = await createBrowserClient().auth.getSession();
+  if (!session?.access_token) throw new Error("Inicia sesión para continuar");
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${session.access_token}`);
+  return fetch(endpoint, { ...options, headers });
+}

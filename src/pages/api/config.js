@@ -1,7 +1,10 @@
 import { createAdminClient } from "../../lib/supabase-server";
+import { projectAccess } from "../../lib/web-access-server";
 
 export default async function handler(req, res) {
   const supabase = createAdminClient();
+  const publicPhone = req.method === "GET" && (req.query.clave === "bot_phone" || !req.query.clave);
+  if (!publicPhone && !(await projectAccess(req, res, supabase, { globalOnly: true }))) return;
 
   if (req.method === "GET") {
     const clave = (req.query.clave || "bot_phone").toString();

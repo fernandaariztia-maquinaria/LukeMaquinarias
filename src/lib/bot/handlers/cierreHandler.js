@@ -1,4 +1,5 @@
 import fs from "fs";
+import { signedResourcePath } from "../../report-access-link.js";
 import path from "path";
 import { enviarMensajeWhatsApp, guardarMensajeChat } from "../services/messageService.js";
 import { generarReportePDF } from "../../pdf-generator.js";
@@ -487,7 +488,7 @@ export async function handleCierreFlow(ctx, res) {
         `⛽ *Combustible:* ${combustibleStr}\n` +
         `🛠️ *Condición final:* ${hayFallaReal ? `Detenido por Falla (${motivoFallaCierre})` : "Operativo y sin fallas"}\n\n` +
         `📄 *Descarga tu reporte en PDF aquí:*\n` +
-        `👉 ${baseUrl}${pdfUrl}\n\n` +
+        `👉 ${baseUrl}${signedResourcePath(pdfUrl)}\n\n` +
         `¡Buen descanso, ${personal.nombre_completo}! 👷‍♂️`;
 
       await guardarMensajeChat(supabase, phoneClean, "model", msgFinal, "texto", reporteActual.id);

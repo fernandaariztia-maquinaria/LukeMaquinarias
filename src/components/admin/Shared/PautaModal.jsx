@@ -1,3 +1,4 @@
+import { fetchWithWebSession } from "../../../lib/supabase-client";
 import React, { useState } from "react";
 import { X, Save } from "lucide-react";
 
@@ -8,7 +9,7 @@ export default function PautaModal({ equipo, onClose, onSave }) {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await fetch("/api/equipos", {
+      await fetchWithWebSession("/api/equipos", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: equipo.id, pauta_preventiva_activa: texto }),

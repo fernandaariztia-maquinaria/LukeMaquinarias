@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, requireProjectRecord } from "../../../lib/web-access-server";
 
 export const config = {
   api: {
@@ -15,7 +16,10 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase);
+  if (!access) return;
   const { equipoId, imageBase64 } = req.body;
+  if (!(await requireProjectRecord(supabase, res, { table: "equipos", id: equipoId, projectIds: access.projectIds }))) return;
 
   if (!equipoId || !imageBase64) {
     return res.status(400).json({ success: false, message: "Faltan parámetros requeridos (equipoId, imageBase64)" });

@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../lib/supabase-server";
+import { projectAccess, requireProjectRecord } from "../../../lib/web-access-server";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -7,11 +8,14 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase);
+  if (!access) return;
   const { equipoId, latitude, longitude } = req.body;
 
   if (!equipoId || latitude === undefined || longitude === undefined) {
     return res.status(400).json({ success: false, message: "Faltan parámetros requeridos (equipoId, latitude, longitude)" });
   }
+  if (!(await requireProjectRecord(supabase, res, { table: "equipos", id: equipoId, projectIds: access.projectIds }))) return;
 
   try {
     const lat = parseFloat(latitude);

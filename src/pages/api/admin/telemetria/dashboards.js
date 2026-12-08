@@ -1,4 +1,5 @@
 import { createAdminClient } from "../../../../lib/supabase-server";
+import { projectAccess, limitHistoricalEquipment, limitProjects, projectWithin } from "../../../../lib/web-access-server";
 import {
   formatearPatente,
   normalizarPatente,
@@ -11,33 +12,22 @@ export default async function handler(req, res) {
   }
 
   const supabase = createAdminClient();
+  const access = await projectAccess(req, res, supabase, { requested: req.query.proyecto_id });
+  if (!access) return;
   const {
     desde,
     hasta,
-    proyecto_id,
     patente,
     conductor,
     busqueda,
     tipo_equipo = "todos",
-    user_rol = "",
-    user_proyecto_id = "",
   } = req.query;
 
   // Búsqueda unificada por conductor o patente/vehículo
   const terminoBusqueda = (busqueda || conductor || patente || "").trim();
 
   try {
-    // 1. Verificación y aplicación del filtro de proyecto/obra
-    const esAdmin =
-      String(user_rol || "").toLowerCase().includes("admin") ||
-      String(user_rol || "").toLowerCase() === "administrador";
-
-    let filtroProyecto = null;
-    if (proyecto_id && proyecto_id.trim() !== "") {
-      filtroProyecto = proyecto_id.trim();
-    } else if (user_proyecto_id && user_proyecto_id.trim() !== "") {
-      filtroProyecto = user_proyecto_id.trim();
-    }
+    const esAdmin = access.actor.projectIds === null;
 
     // 2. Cargar Proyectos, Equipos y la Base de Asignaciones de Gerentes / Jefaturas
     const [{ data: proyectosRaw }, { data: equiposRaw }, { data: configGerenciaRaw }] = await Promise.all([
@@ -46,12 +36,11 @@ export default async function handler(req, res) {
         .from("proyectos")
         .select("id, nombre_proyecto, codigo_cc, activa")
         .order("nombre_proyecto", { ascending: true }),
-      supabase
-        .schema("maquinaria")
+      limitHistoricalEquipment(supabase
         .from("equipos")
         .select(
-          "id, codigo_interno, patente, descripcion_equipo, tipo, categoria, marca, modelo, proyecto_actual_id, proyectos(id, nombre_proyecto, codigo_cc)"
-        ),
+          "id, codigo_interno, patente, descripcion_equipo, tipo, categoria, marca, modelo, proyecto_actual_id, proyectos_historial, proyectos(id, nombre_proyecto, codigo_cc)"
+        ), access.projectIds),
       supabase
         .schema("maquinaria")
         .from("configuracion_bot")
@@ -60,15 +49,10 @@ export default async function handler(req, res) {
         .maybeSingle(),
     ]);
 
-    let proyectos = proyectosRaw || [];
-    if (!esAdmin && user_proyecto_id) {
-      const allowedIds = user_proyecto_id.split(",").map((p) => p.trim());
-      proyectos = proyectos.filter((p) => allowedIds.includes(p.id));
-    } else if (filtroProyecto && filtroProyecto.includes(",")) {
-      const allowedIds = filtroProyecto.split(",").map((p) => p.trim());
-      proyectos = proyectos.filter((p) => allowedIds.includes(p.id));
-    }
+    const proyectos = (proyectosRaw || []).filter(p => !access.actor.projectIds || access.actor.projectIds.includes(p.id));
     const todosEquipos = equiposRaw || [];
+    const proyectosPorId = new Map(proyectos.map(p => [p.id, p]));
+    const equipoPorId = new Map(todosEquipos.map(e => [e.id, e]));
 
     // Parsear la base de asignaciones de camionetas a gerentes o jefaturas
     let asignacionesGerencia = [];
@@ -81,6 +65,13 @@ export default async function handler(req, res) {
     }
 
     const normPat = (p) => normalizarPatente(p);
+    if (access.projectIds) {
+      asignacionesGerencia = asignacionesGerencia.filter(a => a.proyecto_id
+        ? access.projectIds.includes(a.proyecto_id)
+        : todosEquipos.some(e => projectWithin(access.projectIds, e.proyecto_actual_id) &&
+          ((a.patente && normPat(a.patente) === normPat(e.patente)) ||
+          (a.codigo_interno && normPat(a.codigo_interno) === normPat(e.codigo_interno)))));
+    }
 
     // Mapa de gerentes indexado por patente normalizada y código interno
     const mapaGerencia = new Map();
@@ -139,12 +130,13 @@ export default async function handler(req, res) {
         .schema("maquinaria")
         .from("telemetria_viajes")
         .select(
-          "id, equipo_id, identificador_skynav, patente, nombre_skynav, tipo_skynav, subtipo_skynav, evento, fecha, hora_inicio, hora_fin, tiempo_min, km_recorridos, litros_combustible, litros_can, litros_gps, rut_conductor, nombre_conductor"
+          "id, equipo_id, identificador_skynav, patente, nombre_skynav, tipo_skynav, subtipo_skynav, evento, fecha, hora_inicio, hora_fin, tiempo_min, km_recorridos, litros_combustible, litros_can, litros_gps, rut_conductor, nombre_conductor, proyecto_registro"
         )
         .gte("fecha", fDesde)
         .lte("fecha", fHasta);
 
       // Si hay término de búsqueda directo
+      query = limitProjects(query, "proyecto_registro", access.projectIds);
       if (terminoBusqueda !== "") {
         const term = `%${terminoBusqueda}%`;
         const patSearch = `%${normPat(terminoBusqueda)}%`;
@@ -205,23 +197,13 @@ export default async function handler(req, res) {
       const nomNorm = normPat(v.nombre_skynav);
 
       const eqMatched =
-        (v.equipo_id && todosEquipos.find((e) => e.id === v.equipo_id)) ||
+        (v.equipo_id && equipoPorId.get(v.equipo_id)) ||
         equipoPorPatente.get(patNorm) ||
         equipoPorCodigo.get(nomNorm) ||
         equipoPorPatente.get(nomNorm) ||
         null;
 
-      // Filtrado por faena/proyecto si aplica
-      if (filtroProyecto) {
-        const proyId = eqMatched?.proyecto_actual_id;
-        const matches = filtroProyecto.includes(",")
-          ? filtroProyecto.split(",").map((p) => p.trim()).includes(proyId)
-          : proyId === filtroProyecto;
-        if (!proyId || !matches) {
-          continue;
-        }
-      }
-
+      const origin = v.proyecto_registro || null;
       // Si hay búsqueda unificada activa
       if (terminoBusqueda !== "") {
         const termLow = terminoBusqueda.toLowerCase();
@@ -264,7 +246,7 @@ export default async function handler(req, res) {
       globalLitrosGps += lGps;
 
       // 5.1 Agregación por Equipo
-      const eqKey = eqMatched?.id || patNorm || v.identificador_skynav || v.id;
+      const eqKey = (eqMatched?.id || patNorm || v.identificador_skynav || v.id) + ":" + (origin || "sin-obra");
       if (!porEquipo.has(eqKey)) {
         porEquipo.set(eqKey, {
           equipo_id: eqMatched?.id || null,
@@ -277,10 +259,9 @@ export default async function handler(req, res) {
           tipo_clasificado: clasificarTipoEquipo(eqMatched || v),
           marca: eqMatched?.marca || "",
           modelo: eqMatched?.modelo || "",
-          proyecto_id: eqMatched?.proyecto_actual_id || null,
+          proyecto_id: origin,
           proyecto_nombre:
-            eqMatched?.proyectos?.nombre_proyecto ||
-            proyectos.find((p) => p.id === eqMatched?.proyecto_actual_id)?.nombre_proyecto ||
+            proyectosPorId.get(origin)?.nombre_proyecto ||
             "Sin Asignar",
           tiempo_min_total: 0,
           min_efectivo: 0,
@@ -334,7 +315,7 @@ export default async function handler(req, res) {
           (codEq && mapaGerencia.get(codEq)) ||
           null;
 
-        if (asigEncontrada) {
+        if (asigEncontrada && origin && (asigEncontrada.proyecto_id || eqMatched?.proyecto_actual_id) === origin) {
           condName = asigEncontrada.nombre_responsable?.trim() || "Gerente Asignado";
           condRut = asigEncontrada.rut_responsable?.trim() || "S/R";
           cargoConductor = asigEncontrada.cargo || "Gerente / Jefatura";
@@ -605,7 +586,7 @@ export default async function handler(req, res) {
       },
       permisos: {
         es_admin: esAdmin,
-        proyecto_filtrado: filtroProyecto,
+        proyecto_filtrado: access.projectIds?.join(",") || null,
       },
       kpis_globales: {
         total_vehiculos_activos: listaEquiposDash.length,
@@ -641,7 +622,8 @@ export default async function handler(req, res) {
         tipo: e.tipo,
         categoria: e.categoria,
         tipo_clasificado: clasificarTipoEquipo(e),
-        proyecto_id: e.proyecto_actual_id,
+        proyecto_id: projectWithin(access.projectIds, e.proyecto_actual_id) ? e.proyecto_actual_id : (e.proyectos_historial || []).find(id => projectWithin(access.projectIds, id)),
+        proyectos_historial: (e.proyectos_historial || []).filter(id => projectWithin(access.projectIds, id)),
       })),
       proyectos_disponibles: proyectos,
       fechas_disponibles: {

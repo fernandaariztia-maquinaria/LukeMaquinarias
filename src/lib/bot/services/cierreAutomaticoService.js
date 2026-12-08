@@ -3,12 +3,13 @@
  */
 
 import fs from "fs";
+import { signedResourcePath } from "../../report-access-link.js";
 import path from "path";
 import { formatFechaHoraChile } from "../../timeUtils.js";
 import { enviarMensajeWhatsApp, guardarMensajeChat } from "./messageService.js";
 import { generarReportePDF } from "../../pdf-generator.js";
 
-const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "evidencias-montaje";
+const BUCKET = "reportes-privados";
 
 export async function compilarYSubirPDF(supabase, reporteId, personal) {
   if (!reporteId) {
@@ -93,7 +94,7 @@ export async function compilarYSubirPDF(supabase, reporteId, personal) {
 
   // Respaldo en Supabase Storage
   try {
-    const localFilePath = path.join(process.cwd(), "public", pdfUrl);
+    const localFilePath = path.join(process.cwd(), ".reportes", pdfUrl.slice("/reportes/".length));
     if (fs.existsSync(localFilePath)) {
       const fileBuffer = fs.readFileSync(localFilePath);
       const fechaPdf = new Date(reporteCompleto.fecha);
@@ -225,7 +226,7 @@ export async function ejecutarCierreAutomatico12Horas(
       `${faltaHorometroFinal ? `• *Horómetro final:* No registrado por el operador (pendiente).\n` : ""}` +
       `• *Combustible:* ${totalLitros > 0 ? `${totalLitros} Litros acumulados` : "Sin abastecimiento registrado"}\n\n` +
       `📄 *Descarga tu Reporte Diario aquí:*\n` +
-      `👉 ${baseUrl}${pdfUrl}\n\n` +
+      `👉 ${baseUrl}${signedResourcePath(pdfUrl)}\n\n` +
       `¡Buen descanso! 👷‍♂️`;
 
     await enviarMensajeWhatsApp(jid, phoneClean, msgNotif, false, geminiKey);

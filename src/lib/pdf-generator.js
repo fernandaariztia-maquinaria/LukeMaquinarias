@@ -96,7 +96,7 @@ function calcularDuracionEfectiva(eventos, horasGuardadas, horometroInicio, horo
 
 /**
  * Genera el PDF del reporte diario de jornada.
- * Guarda el archivo en /public/reportes/YYYY/MM/[id_reporte].pdf
+ * Guarda el archivo en /.reportes/YYYY/MM/[id_reporte].pdf
  * Retorna la URL pública relativa.
  */
 export async function generarReportePDF({
@@ -113,8 +113,7 @@ export async function generarReportePDF({
       const anio = fecha.getFullYear();
       const mes = String(fecha.getMonth() + 1).padStart(2, "0");
 
-      // Carpeta de destino dentro de public/
-      const dirPath = path.join(process.cwd(), "public", "reportes", String(anio), mes);
+      const dirPath = path.join(process.cwd(), ".reportes", String(anio), mes);
       if (!fs.existsSync(dirPath)) {
         fs.mkdirSync(dirPath, { recursive: true });
       }
