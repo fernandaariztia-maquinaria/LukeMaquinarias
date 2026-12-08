@@ -65,7 +65,7 @@ export default async function handler(req, res) {
       if (error) return res.status(500).json({ success: false, error: error.message });
       const conCorreo = (data || []).filter(persona => persona.email);
       let estados = new Map();
-      if (access.rol === "Administrador" && conCorreo.length) {
+      if (access.actor.rol === "Administrador" && conCorreo.length) {
         const { data: acceso, error: estadoError } = await supabase.rpc("estado_acceso_web_personal", {
           p_personal_ids: conCorreo.map(persona => persona.id),
         });

@@ -83,6 +83,15 @@ function localSupabase() {
         .filter(row => p_proyectos.includes(row.proyecto_registro)).map(row => row.fecha))].sort().reverse();
       return response(res, 200, dates.map(fecha => ({ fecha })));
     }
+    if (url.pathname.endsWith("/rpc/estado_acceso_web_personal")) {
+      let input = "";
+      for await (const chunk of req) input += chunk;
+      const { p_personal_ids } = JSON.parse(input);
+      return response(res, 200, p_personal_ids.map(personal_id => ({
+        personal_id,
+        estado: personal_id === "persona-admin-spence" ? "activo" : "sin_cuenta",
+      })));
+    }
     if (req.method !== "GET") writes++;
     const table = url.pathname.split("/").at(-1);
     const rows = (tables[table] || []).filter(row => [...url.searchParams].every(([key, value]) => {
@@ -197,6 +206,10 @@ test("dos obras, cuenta con dos obras autorizadas y Administrador General en la 
 
   assert.deepEqual(ids((await get("/api/proyectos", "multi")).data), [obraA, obraB]);
   assert.deepEqual(ids((await get("/api/proyectos", "adminSpence")).data), [obraA]);
+  const spencePeople = (await get("/api/personal?limit=15", "adminSpence")).data;
+  assert.equal(spencePeople.find(person => person.id === "persona-admin-spence").estado_acceso_web, "activo");
+  assert.equal(spencePeople.find(person => person.id === "persona-A").estado_acceso_web, "sin_cuenta");
+  assert.ok(spencePeople.every(person => person.proyecto_actual_id === obraA));
   await get("/api/personal?id=persona-B", "adminSpence", 404, { method: "DELETE" });
   await get("/api/especialidades?id=global", "adminSpence", 403, { method: "DELETE" });
   await get("/api/admin/telemetria/dashboards?proyecto_id=" + obraB, "adminSpence", 403);
