@@ -4,6 +4,7 @@ import { obtenerSesionActiva } from "../../lib/bot/services/sessionService";
 import { handleRegistroFlow } from "../../lib/bot/handlers/registroHandler";
 import { handleAdminFlow } from "../../lib/bot/handlers/adminHandler";
 import { handleEquipoAlta } from "../../lib/bot/handlers/equipoAltaHandler";
+import { handlePersonalAlta } from "../../lib/bot/handlers/personalAltaHandler";
 import { handleCheckinFlow } from "../../lib/bot/handlers/checkinHandler";
 import { handleJornadaFlow } from "../../lib/bot/handlers/jornadaHandler";
 import { enviarMensajeWhatsApp } from "../../lib/bot/services/messageService";
@@ -45,7 +46,7 @@ export default async function handler(req, res) {
   }
 
   console.log(
-    `[whatsapp-incoming] De: ${phoneClean} | ${audio ? "🎤 Audio" : image ? "📷 Imagen" : `💬 "${message}"`}`
+    `[whatsapp-incoming] De: ${phoneClean} | ${audio ? "Audio" : image ? "Imagen" : "Texto"}`
   );
 
   // Preservar el JID entrante (@s.whatsapp.net, @lid o @g.us) para responder en el mismo canal Signal del teléfono
@@ -102,6 +103,7 @@ export default async function handler(req, res) {
     const msgUpper = (message || "").trim().toUpperCase();
     const bridgeAuthenticated = Boolean(bridgeSecret?.trim());
     if (await handleEquipoAlta(ctx, res, message || "", bridgeAuthenticated)) return;
+    if (await handlePersonalAlta(ctx, res, message || "", bridgeAuthenticated)) return;
 
     // --- Flujos Especiales del POD para Supervisores ---
     if (esAdmin) {
@@ -211,6 +213,7 @@ export default async function handler(req, res) {
           console.error("[whatsapp-incoming] Error transcribiendo respuesta de supervisor:", errTrans.message);
         }
         if (await handleEquipoAlta(ctx, res, respuestaTexto, bridgeAuthenticated)) return;
+        if (await handlePersonalAlta(ctx, res, respuestaTexto, bridgeAuthenticated)) return;
       }
 
       const resultadoConsulta = await resolverRespuestaSupervisor(supabase, {
