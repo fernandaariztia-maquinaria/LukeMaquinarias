@@ -3,6 +3,7 @@ import { buscarPersonal } from "../../lib/bot/services/personalService";
 import { obtenerSesionActiva } from "../../lib/bot/services/sessionService";
 import { handleRegistroFlow } from "../../lib/bot/handlers/registroHandler";
 import { handleAdminFlow } from "../../lib/bot/handlers/adminHandler";
+import { handleEquipoAlta } from "../../lib/bot/handlers/equipoAltaHandler";
 import { handleCheckinFlow } from "../../lib/bot/handlers/checkinHandler";
 import { handleJornadaFlow } from "../../lib/bot/handlers/jornadaHandler";
 import { enviarMensajeWhatsApp } from "../../lib/bot/services/messageService";
@@ -99,6 +100,8 @@ export default async function handler(req, res) {
 
     const esAdmin = personal.rol === "Supervisor" || personal.rol === "Jefe de Area" || personal.rol === "Administrador";
     const msgUpper = (message || "").trim().toUpperCase();
+    const bridgeAuthenticated = Boolean(bridgeSecret?.trim());
+    if (await handleEquipoAlta(ctx, res, message || "", bridgeAuthenticated)) return;
 
     // --- Flujos Especiales del POD para Supervisores ---
     if (esAdmin) {
@@ -207,6 +210,7 @@ export default async function handler(req, res) {
         } catch (errTrans) {
           console.error("[whatsapp-incoming] Error transcribiendo respuesta de supervisor:", errTrans.message);
         }
+        if (await handleEquipoAlta(ctx, res, respuestaTexto, bridgeAuthenticated)) return;
       }
 
       const resultadoConsulta = await resolverRespuestaSupervisor(supabase, {
