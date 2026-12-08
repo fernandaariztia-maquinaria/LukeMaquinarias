@@ -63,7 +63,18 @@ export default async function handler(req, res) {
         .range(from, to);
 
       if (error) return res.status(500).json({ success: false, error: error.message });
-      return res.status(200).json({ success: true, data, count, page: pageNum, limit: limitNum });
+      const conCorreo = (data || []).filter(persona => persona.email);
+      let estados = new Map();
+      if (access.rol === "Administrador" && conCorreo.length) {
+        const { data: acceso, error: estadoError } = await supabase.rpc("estado_acceso_web_personal", {
+          p_personal_ids: conCorreo.map(persona => persona.id),
+        });
+        if (!estadoError) estados = new Map((acceso || []).map(fila => [fila.personal_id, fila.estado]));
+      }
+      const personal = (data || []).map(persona => ({ ...persona,
+        estado_acceso_web: persona.email ? estados.get(persona.id) || "sin_verificar" : "sin_cuenta",
+      }));
+      return res.status(200).json({ success: true, data: personal, count, page: pageNum, limit: limitNum });
     } else {
       // Retornar lista completa (compatibilidad)
       const { data, error, count } = await query

@@ -37,6 +37,12 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: "No se encontró una ficha de personal activa" });
     }
 
+    const { data: estados, error: estadoError } = await supabase.rpc("estado_acceso_web_personal", { p_personal_ids: [persona.id] });
+    if (estadoError) throw estadoError;
+    if (estados?.[0]?.estado === "activo") {
+      return res.status(409).json({ success: false, error: "Esta ficha ya tiene acceso web activo. Comparte el enlace de ingreso." });
+    }
+
     const mailer = createInviteMailer();
     const { data: invitation, error: errInvite } = await supabase.auth.admin.generateLink({
       type: "invite",

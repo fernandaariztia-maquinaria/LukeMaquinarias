@@ -524,7 +524,7 @@ export default function PersonalTab({ hookProps }) {
                               flexDirection: "column",
                               gap: "4px",
                               padding: "6px",
-                              minWidth: "120px"
+                              minWidth: "175px"
                             }}>
                               <button
                                 onClick={() => {
@@ -556,7 +556,11 @@ export default function PersonalTab({ hookProps }) {
                                 <Pencil size={12} color="var(--color-primary)" />
                                 <span>Editar</span>
                               </button>
-                              <button
+                              {hookProps.rolActual === "Administrador" && ((p.estado_acceso_web === "activo" || p.estado_acceso_web === "sin_verificar") ? (
+                                <div style={{ padding: "8px 12px", fontSize: "12px", color: "var(--color-text-muted)" }}>
+                                  {p.estado_acceso_web === "activo" ? "Acceso web activo" : "Acceso web por verificar"}
+                                </div>
+                              ) : <button
                                 onClick={() => {
                                   setInviteTarget({ id: p.id, nombre_completo: p.nombre_completo });
                                   setInviteEmail(p.email || "");
@@ -574,8 +578,8 @@ export default function PersonalTab({ hookProps }) {
                                 onMouseLeave={e => e.currentTarget.style.background = "transparent"}
                               >
                                 <KeyRound size={12} color="var(--color-primary)" />
-                                <span>Dar acceso web</span>
-                              </button>
+                                <span>{p.estado_acceso_web === "pendiente" ? "Reenviar invitación" : "Dar acceso web"}</span>
+                              </button>)}
                               <hr style={{ border: "none", borderTop: "1px solid var(--border-container, #334155)", margin: "4px 0" }} />
                               <button
                                 onClick={() => { handleDelete("/api/personal", p.id, () => { personalPaginado.refresh(); personalCompleto.refresh(); }); setActiveMenuId(null); }}
