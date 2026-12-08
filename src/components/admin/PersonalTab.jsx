@@ -3,6 +3,7 @@ import { Plus, Pencil, Save, X, Trash2, MoreVertical, KeyRound } from "lucide-re
 import FormRow from "./Shared/FormRow";
 import SearchableSelect from "./Shared/SearchableSelect";
 import { fetchWithWebSession } from "../../lib/supabase-client";
+import { opcionesTurnoPersonal } from "../../lib/turnos-personal";
 
 const inputStyle = {
   width: "100%", background: "var(--bg-input)", border: "1px solid var(--border-input)",
@@ -228,7 +229,7 @@ export default function PersonalTab({ hookProps }) {
             <FormRow label="Turno">
               <select style={selectStyle} value={formPersonal.turno_tipo}
                 onChange={e => setFormPersonal(p => ({ ...p, turno_tipo: e.target.value }))}>
-                {["14x14", "5x2", "7x7", "Mensual"].map(t => <option key={t}>{t}</option>)}
+                {opcionesTurnoPersonal(formPersonal.turno_tipo).map(t => <option key={t}>{t}</option>)}
               </select>
             </FormRow>
             <FormRow label="Jornada">
@@ -390,11 +391,11 @@ export default function PersonalTab({ hookProps }) {
                       </td>
                       <td style={{ padding: "8px 16px", display: "flex", gap: "4px", borderBottom: "1px solid var(--border-container)" }}>
                         <select
-                          style={{ ...selectStyle, padding: "6px 10px", width: "80px" }}
+                          style={{ ...selectStyle, padding: "6px 10px", width: "106px" }}
                           value={formEditPersonal.turno_tipo}
                           onChange={e => setFormEditPersonal(prev => ({ ...prev, turno_tipo: e.target.value }))}
                         >
-                          {["14x14", "5x2", "7x7", "Mensual"].map(t => (
+                          {opcionesTurnoPersonal(formEditPersonal.turno_tipo).map(t => (
                             <option key={t} value={t}>{t}</option>
                           ))}
                         </select>
