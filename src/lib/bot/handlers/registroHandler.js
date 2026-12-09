@@ -676,5 +676,11 @@ export async function handleRegistroFlow(ctx, res) {
     return res.status(200).json({ success: true, message: "Solicitud rechazada reseteada" });
   }
 
+  if (registroPendiente.estado === "aprobado") {
+    await enviarMensajeWhatsApp(jid, phoneClean,
+      "Tu solicitud fue aprobada. Pide al administrador de tu obra que confirme que tu ficha esté activa y que tenga este número de WhatsApp.",
+      false, geminiKey);
+    return res.status(200).json({ success: true, action: "REGISTRO_APROBADO_SIN_FICHA" });
+  }
   return res.status(200).json({ success: true, message: "No registrado" });
 }

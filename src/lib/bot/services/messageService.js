@@ -1,5 +1,7 @@
 const BRIDGE_URL = process.env.WA_BRIDGE_URL || "http://localhost:4000/equipos";
 
+export class ErrorEntregaWhatsApp extends Error {}
+
 export async function enviarMensajeWhatsApp(jid, phoneClean, texto, tieneAudioEntrante = false, geminiKey = null) {
   const cleanDigits = String(phoneClean || "").replace(/[^0-9]/g, "");
   // Priorizar siempre <cleanDigits>@s.whatsapp.net para entrega universal y segura en WhatsApp
@@ -8,6 +10,11 @@ export async function enviarMensajeWhatsApp(jid, phoneClean, texto, tieneAudioEn
     : cleanDigits
       ? `${cleanDigits}@s.whatsapp.net`
       : (jid && String(jid).includes("@s.whatsapp.net") ? jid : `${String(jid || "").replace(/[^0-9]/g, "")}@s.whatsapp.net`);
+  if (Array.isArray(global.__WA_OUTBOX__)) {
+    global.__WA_OUTBOX__.push({ to: dest, phoneClean: cleanDigits, text: texto, timestamp: new Date().toISOString() });
+  }
+  if (cleanDigits.startsWith("5698888") || process.env.WA_DRY_RUN === "1") return;
+
   let audioBase64ParaEnviar = null;
 
   // Solo sintetizar si el usuario original envió audio y no hay URLs en la respuesta,
@@ -58,17 +65,9 @@ export async function enviarMensajeWhatsApp(jid, phoneClean, texto, tieneAudioEn
     }
   }
 
-  if (Array.isArray(global.__WA_OUTBOX__)) {
-    global.__WA_OUTBOX__.push({ to: dest, phoneClean: cleanDigits, text: texto, timestamp: new Date().toISOString() });
-  }
-
-  if (cleanDigits.startsWith("5698888") || process.env.WA_DRY_RUN === "1") {
-    console.log(`[messageService] 🧪 (Simulación WA -> ${cleanDigits}): ${String(texto || "").slice(0, 120)}...`);
-    return;
-  }
-
+  let bridgeRes;
   try {
-    const bridgeRes = await fetch(`${BRIDGE_URL}/send`, {
+    bridgeRes = await fetch(`${BRIDGE_URL}/send`, {
       method: "POST",
       headers: { 
         "Content-Type": "application/json",
@@ -80,13 +79,10 @@ export async function enviarMensajeWhatsApp(jid, phoneClean, texto, tieneAudioEn
         audioBase64: audioBase64ParaEnviar || null,
       }),
     });
-    if (!bridgeRes.ok) {
-      const errBody = await bridgeRes.text();
-      console.error(`[messageService] ❌ Error en ${BRIDGE_URL}/send (${bridgeRes.status}):`, errBody);
-    }
   } catch (err) {
-    console.error("[messageService] Error enviando mensaje a través del bridge:", err.message);
+    throw new ErrorEntregaWhatsApp("El puente de WhatsApp no confirmó la entrega.", { cause: err });
   }
+  if (!bridgeRes.ok) throw new ErrorEntregaWhatsApp(`El puente de WhatsApp devolvió HTTP ${bridgeRes.status}.`);
 }
 
 export async function guardarMensajeChat(supabase, whatsapp_remitente, rol, contenido, tipo_mensaje = "texto", reporte_id = null) {

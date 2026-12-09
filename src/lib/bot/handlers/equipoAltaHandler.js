@@ -10,7 +10,7 @@ const instructions = "Envía un audio con: Alta de equipo, código interno [cód
 
 export function extraerDatosAlta(texto) {
   const body = texto.replace(start, "");
-  const labels = [...body.matchAll(/\b(c[oó]digo(?:\s+interno)?|descripci[oó]n|patente|proveedor)\b\s*:?\s*/giu)];
+  const labels = [...body.matchAll(/\b(c[oó]digo(?:\s+interno)?|descripci[oó]n|patente|proveedor|obra(?=\s*:?\s*EIMI\s*\d))\b\s*:?\s*/giu)];
   const fields = new Map();
   for (const [index, label] of labels.entries()) {
     const key = label[1].normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/\s+/)[0];
@@ -26,7 +26,8 @@ export function extraerDatosAlta(texto) {
   if (!/^[A-Z0-9][A-Z0-9-]{1,29}$/.test(codigo || "") || descripcion.length < 3 || descripcion.length > 160
     || !proveedor || proveedor.length > 80 || (patente !== null && !/^[A-Z]{2,4}[0-9]{2,4}$/.test(patente))
     || (/\bcami[oó]n\b/i.test(descripcion) && !patente)) return null;
-  return { codigo_interno: codigo, descripcion, patente, proveedor };
+  const obra = fields.get("obra")?.replace(/\s+/g, "").toUpperCase();
+  return { codigo_interno: codigo, descripcion, patente, proveedor, ...(obra ? { obra } : {}) };
 }
 
 export async function handleEquipoAlta(ctx, res, transcript, bridgeAuthenticated) {
@@ -81,13 +82,17 @@ export async function handleEquipoAlta(ctx, res, transcript, bridgeAuthenticated
 
   const fields = extraerDatosAlta(texto);
   if (!fields) return reply(instructions, "ALTA_FALTAN_DATOS");
+  const { obra, ...datosEquipo } = fields;
+  if (obra && obra !== personal.proyectos?.codigo_cc?.toUpperCase()) {
+    return reply("Solo puedes registrar equipos en tu obra asignada. Revisa el código de obra y vuelve a enviar el alta.", "ALTA_OBRA_NO_AUTORIZADA");
+  }
   const code = randomBytes(4).toString("hex").toUpperCase();
   const { error } = await pending.upsert({
     personal_id: personal.id,
     proyecto_id: personal.proyecto_actual_id,
     confirmacion: code,
     vence_en: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-    ...fields,
+    ...datosEquipo,
   }, { onConflict: "personal_id" });
   if (error) throw error;
 

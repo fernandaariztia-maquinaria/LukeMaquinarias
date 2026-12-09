@@ -6,8 +6,8 @@ import { handleAdminFlow } from "../../lib/bot/handlers/adminHandler";
 import { handleEquipoAlta } from "../../lib/bot/handlers/equipoAltaHandler";
 import { handlePersonalAlta } from "../../lib/bot/handlers/personalAltaHandler";
 import { handleCheckinFlow } from "../../lib/bot/handlers/checkinHandler";
-import { handleJornadaFlow } from "../../lib/bot/handlers/jornadaHandler";
-import { enviarMensajeWhatsApp } from "../../lib/bot/services/messageService";
+import { handleJornadaFlow, handleRiggerFlow } from "../../lib/bot/handlers/jornadaHandler";
+import { enviarMensajeWhatsApp, ErrorEntregaWhatsApp } from "../../lib/bot/services/messageService";
 import { transcribirAudioSupervisor } from "../../lib/gemini";
 import { resolverRespuestaSupervisor } from "../../lib/bot/services/podConsultaService";
 
@@ -57,7 +57,7 @@ export default async function handler(req, res) {
   // Simular presencia (escribiendo)
   const BRIDGE_URL = process.env.WA_BRIDGE_URL || "http://localhost:4000/equipos";
   const destJid = safeJid;
-  fetch(`${BRIDGE_URL}/presence`, {
+  if (process.env.WA_DRY_RUN !== "1") fetch(`${BRIDGE_URL}/presence`, {
     method: "POST",
     headers: { 
       "Content-Type": "application/json",
@@ -73,12 +73,8 @@ export default async function handler(req, res) {
     const supabase = createAdminClient();
 
     // 1. Resolver entidades core (Personal y Sesión activa)
-    const [persRes, sesRes] = await Promise.all([
-      buscarPersonal(supabase, phoneClean),
-      obtenerSesionActiva(supabase, phoneClean)
-    ]);
-    personal = persRes;
-    sesion = sesRes;
+    personal = await buscarPersonal(supabase, phoneClean);
+    if (personal?.rol === "Operador") sesion = await obtenerSesionActiva(supabase, phoneClean);
 
     const ctx = {
       supabase,
@@ -235,6 +231,8 @@ export default async function handler(req, res) {
       return await handleAdminFlow(ctx, res);
     }
 
+    if (personal.rol === "Rigger") return await handleRiggerFlow(ctx, res);
+
     // Caso B: Espera de lectura de check-in (inicial)
     if (sesion?.estado_espera === "ESPERANDO_CHECKIN_AUDIO") {
       return await handleCheckinFlow(ctx, res);
@@ -245,6 +243,10 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error("[whatsapp-incoming] Error general:", err.message, err.stack);
+    if (err instanceof ErrorEntregaWhatsApp) {
+      // El mensaje entrante puede haber generado escrituras. El puente no debe reproducirlo.
+      return res.status(200).json({ success: false, action: "ENTREGA_WHATSAPP_FALLIDA" });
+    }
     try {
       await enviarMensajeWhatsApp(jid, phoneClean, 
         `⚠️ *Aviso del Sistema*:\n\nHola ${personal?.nombre_completo || "Operador"}, tuvimos un inconveniente al procesar tu último mensaje o audio de voz.\n\nPor favor, **intenta nuevamente** escribiendo en texto o enviando un audio más corto. ¡Gracias!`,

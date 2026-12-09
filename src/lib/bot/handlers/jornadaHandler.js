@@ -13,67 +13,69 @@ import {
 import { formatEquipoLabel } from "../../equipoLabel";
 import { formatFechaHoraChile } from "../../timeUtils";
 import { crearConsultaPendiente, parseMetricasFallback } from "../services/podConsultaService";
-import { convertirPalabrasANumeros } from "../../gemini";
+import { leerCambioEquipo } from "../services/lecturasJornada";
+import { transcribirAudioSupervisor } from "../../gemini";
 
 export async function buscarEquipoPorTexto(supabase, codigoRaw) {
   const codigoLimpio = (codigoRaw || "").trim();
   if (!codigoLimpio) return { equipo: null, equiposAmbiguos: null };
 
-  // 1. Coincidencia exacta por codigo_interno
-  const { data: porCodigo } = await supabase
-    .from("equipos")
-    .select("*, proyectos(*)")
-    .ilike("codigo_interno", codigoLimpio)
-    .maybeSingle();
-  if (porCodigo) return { equipo: porCodigo, equiposAmbiguos: null };
-
-  // 2. Coincidencia exacta por patente
-  const { data: porPatente } = await supabase
-    .from("equipos")
-    .select("*, proyectos(*)")
-    .ilike("patente", codigoLimpio)
-    .maybeSingle();
-  if (porPatente) return { equipo: porPatente, equiposAmbiguos: null };
-
-  // 3. Subpartes compuestas (ej: "RTEX-0006 - LPPX-47" o "GRPH-0042 (CAPL-0040)")
   const subpartes = codigoLimpio.split(/\s*[-–—]\s{1,}|\s{1,}[-–—]\s*|\s*[/|]\s*|\s*\(/).map(p => p.replace(/[()]/g, "").trim()).filter(Boolean);
-  for (const p of subpartes) {
-    if (p.length < 2) continue;
-    const { data: pEq } = await supabase
-      .from("equipos")
+  const partes = subpartes.length > 1 ? subpartes : [codigoLimpio];
+  const coincidencias = new Map();
+  for (const p of partes) {
+    if (!/^[\p{L}\p{N} -]{2,}$/u.test(p)) continue;
+    const { data, error } = await supabase.from("equipos")
       .select("*, proyectos(*)")
-      .or(`codigo_interno.ilike.%${p}%,patente.ilike.%${p}%`)
-      .limit(1)
-      .maybeSingle();
-    if (pEq) return { equipo: pEq, equiposAmbiguos: null };
+      .or(`codigo_interno.ilike.${p},patente.ilike.${p}`);
+    if (error) throw error;
+    for (const equipo of data || []) coincidencias.set(equipo.id, equipo);
   }
+  if (coincidencias.size === 1) return { equipo: [...coincidencias.values()][0], equiposAmbiguos: null };
+  if (coincidencias.size > 1) return { equipo: null, equiposAmbiguos: [...coincidencias.values()] };
 
-  // 4. Búsqueda por contención
-  const { data: porContencion } = await supabase
-    .from("equipos")
-    .select("*, proyectos(*)")
-    .or(`codigo_interno.ilike.%${codigoLimpio}%,patente.ilike.%${codigoLimpio}%`);
-
-  if (porContencion && porContencion.length === 1) {
-    return { equipo: porContencion[0], equiposAmbiguos: null };
-  } else if (porContencion && porContencion.length > 1) {
-    return { equipo: null, equiposAmbiguos: porContencion };
-  }
-
-  // 5. Sufijo de patente (2 a 4 caracteres)
-  if (codigoLimpio.length >= 2 && codigoLimpio.length <= 4) {
-    const { data: porSufijo } = await supabase
-      .from("equipos")
+  for (const p of partes) {
+    if (!/^[\p{L}\p{N} -]{2,}$/u.test(p)) continue;
+    const { data, error } = await supabase.from("equipos")
       .select("*, proyectos(*)")
-      .ilike("patente", `%${codigoLimpio}`);
-    if (porSufijo && porSufijo.length === 1) {
-      return { equipo: porSufijo[0], equiposAmbiguos: null };
-    } else if (porSufijo && porSufijo.length > 1) {
-      return { equipo: null, equiposAmbiguos: porSufijo };
-    }
+      .or(`codigo_interno.ilike.%${p}%,patente.ilike.%${p}%`);
+    if (error) throw error;
+    for (const equipo of data || []) coincidencias.set(equipo.id, equipo);
   }
+  if (coincidencias.size === 1) return { equipo: [...coincidencias.values()][0], equiposAmbiguos: null };
+  if (coincidencias.size > 1) return { equipo: null, equiposAmbiguos: [...coincidencias.values()] };
 
   return { equipo: null, equiposAmbiguos: null };
+}
+
+export async function handleRiggerFlow(ctx, res) {
+  const { supabase, personal, jid, phoneClean, message } = ctx;
+  if (jid.endsWith("@g.us")) return res.status(200).json({ success: true, action: "RIGGER_REQUIERE_CHAT_PRIVADO" });
+  const reply = async (texto, action) => {
+    await enviarMensajeWhatsApp(jid, phoneClean, texto);
+    return res.status(200).json({ success: true, action });
+  };
+  const comando = (message || "").trim().match(/^REPORTE:\s*(.*)$/i);
+  if (!comando) {
+    return reply("Para vincularte como Rigger, escanea el QR del equipo o escribe *REPORTE:CÓDIGO* cuando el Operador haya iniciado su jornada.", "RIGGER_INSTRUCCIONES");
+  }
+  const { equipo, equiposAmbiguos } = await buscarEquipoPorTexto(supabase, comando[1]);
+  if (equiposAmbiguos) return reply("Encontré varios equipos. Envía el código interno completo.", "RIGGER_EQUIPO_AMBIGUO");
+  if (!equipo || !personal.proyecto_actual_id || equipo.proyecto_actual_id !== personal.proyecto_actual_id) {
+    return reply("El equipo debe estar asignado a tu obra. Revisa el código con tu administrador.", "RIGGER_OBRA_INVALIDA");
+  }
+
+  const { data, error } = await supabase.rpc("vincular_rigger_whatsapp", { p_rigger: personal.id, p_equipo: equipo.id });
+  if (error) throw error;
+  const texto = {
+    vinculado: `Quedaste vinculado como Rigger a la jornada activa de *${formatEquipoLabel(equipo)}*.`,
+    ya_vinculado: `Ya estás vinculado como Rigger a la jornada activa de *${formatEquipoLabel(equipo)}*.`,
+    sin_operador: "Pídele al Operador que complete el inicio de jornada con su lectura inicial. Luego escanea el QR nuevamente.",
+    varios_operadores: "Hay más de una jornada activa para ese equipo. Pídele al administrador que verifique quién está operando antes de vincularte.",
+    ocupado: "Esta jornada ya tiene un Rigger vinculado. Si corresponde cambiarlo, contacta al administrador.",
+    obra_invalida: "La vinculación requiere un equipo con seguimiento de jornada en tu obra.",
+  }[data];
+  return reply(texto || "No pude vincularte. Escanea el código nuevamente.", texto ? `RIGGER_${data.toUpperCase()}` : "RIGGER_ERROR");
 }
 
 const RECORDATORIO_ESTADOS_OPERADOR =
@@ -87,6 +89,11 @@ const RECORDATORIO_ESTADOS_OPERADOR =
 export async function handleJornadaFlow(ctx, res) {
   const { supabase, personal, phoneClean, jid, message, audio, image, location, geminiKey } = ctx;
   const sesion = ctx.sesion;
+
+  if (personal.rol !== "Operador") {
+    await enviarMensajeWhatsApp(jid, phoneClean, "Solo el personal con rol *Operador* puede iniciar y registrar una jornada.", !!audio, geminiKey);
+    return res.status(200).json({ success: true, action: "JORNADA_ROL_NO_AUTORIZADO" });
+  }
 
   // ================================================================
   // 1. PROCESAR GEOLOCALIZACIÓN (GPS) SI VIENE EN EL BODY
@@ -183,9 +190,8 @@ export async function handleJornadaFlow(ctx, res) {
     const { equipo, equiposAmbiguos } = await buscarEquipoPorTexto(supabase, codigoEquipo);
 
     if (equiposAmbiguos) {
-      const listado = equiposAmbiguos.map(e => `• ${formatEquipoLabel(e)} — ${e.descripcion_equipo}`).join("\n");
       await enviarMensajeWhatsApp(jid, phoneClean,
-        `🤔 Encontré más de un equipo con esa patente:\n\n${listado}\n\nPor favor responde con el *código interno* completo del que corresponde.`,
+        "Encontré más de un equipo con ese código o patente. Responde con el *código interno* completo.",
         !!audio,
         geminiKey
       );
@@ -210,7 +216,7 @@ export async function handleJornadaFlow(ctx, res) {
       return res.status(200).json({ success: true, message: "Equipo sin seguimiento completo" });
     }
 
-    if (personal.proyecto_actual_id !== equipo.proyecto_actual_id) {
+    if (!personal.proyecto_actual_id || personal.proyecto_actual_id !== equipo.proyecto_actual_id) {
       let obraPersonalNombre = "Sin asignar";
       if (personal.proyecto_actual_id) {
         const { data: opObra } = await supabase
@@ -232,14 +238,15 @@ export async function handleJornadaFlow(ctx, res) {
 
     // Verificar si ya hay reporte hoy
     const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
-    const { data: reporteExistente } = await supabase
+    const { data: reporteExistente, error: errorConsulta } = await supabase
       .from("reportes_diarios")
-      .select("id, horometro_inicio, km_inicial")
+      .select("id, horometro_inicio, km_inicial, horometro_final, km_final, estado_final, pdf_url")
       .eq("equipo_id", equipo.id)
       .eq("operador_id", personal.id)
       .eq("fecha", hoy)
       .maybeSingle();
 
+    if (errorConsulta) throw errorConsulta;
     if (reporteExistente) {
       const { data: sesionExistente } = await supabase
         .from("sesiones_whatsapp")
@@ -265,15 +272,23 @@ export async function handleJornadaFlow(ctx, res) {
         return res.status(200).json({ success: true, action: "RECORDATORIO_AUDIO_CHECKIN" });
       }
 
-      await supabase.from("sesiones_whatsapp").upsert({
+      if (reporteExistente.estado_final === "Cerrado" || reporteExistente.pdf_url ||
+        reporteExistente.horometro_final != null || reporteExistente.km_final != null) {
+        await enviarMensajeWhatsApp(jid, phoneClean, "El reporte de este equipo para hoy ya está cerrado. Si necesitas abrir otro, contacta al administrador de obra.", !!audio, geminiKey);
+        return res.status(200).json({ success: true, action: "REPORTE_YA_CERRADO" });
+      }
+      const vehiculo = equipo.tipo_seguimiento === "vehiculo";
+      const lecturaReg = vehiculo ? reporteExistente.km_inicial : reporteExistente.horometro_inicio;
+      const tieneLectura = vehiculo ? lecturaReg != null : Number(lecturaReg) > 0;
+      const { error: errorSesion } = await supabase.from("sesiones_whatsapp").insert({
         whatsapp_remitente: phoneClean,
         reporte_activo_id: reporteExistente.id,
-        estado_espera: "SESION_ABIERTA_INTERMEDIA",
+        estado_espera: tieneLectura ? "SESION_ABIERTA_INTERMEDIA" : "ESPERANDO_CHECKIN_AUDIO",
         updated_at: new Date().toISOString(),
       });
 
-      const lecturaReg = reporteExistente.horometro_inicio || reporteExistente.km_inicial || 0;
-      if (lecturaReg > 0) {
+      if (errorSesion) throw errorSesion;
+      if (tieneLectura) {
         const sufijoMedida = equipo.tipo_seguimiento === 'vehiculo' ? 'km' : 'hrs';
         await enviarMensajeWhatsApp(jid, phoneClean,
           `👷‍♂️ *¡Jornada Activa!* 🚜\n\nHola *${personal.nombre_completo}*, confirmamos el inicio de tu jornada en *${equipo.descripcion_equipo}* (${formatEquipoLabel(equipo)}) con un valor inicial de *${lecturaReg.toLocaleString("es-CL")} ${sufijoMedida}*.${RECORDATORIO_ESTADOS_OPERADOR}`,
@@ -284,11 +299,11 @@ export async function handleJornadaFlow(ctx, res) {
       }
 
       await enviarMensajeWhatsApp(jid, phoneClean,
-        `✅ *${personal.nombre_completo}*, ya tienes un reporte abierto para *${equipo.descripcion_equipo}* hoy.\nPuedes continuar enviando audios de actualización o envía el cierre de jornada.`,
+        `Para completar el inicio en *${equipo.descripcion_equipo}*, envía el ${vehiculo ? "odómetro" : "horómetro"} inicial por texto o audio.`,
         !!audio,
         geminiKey
       );
-      return res.status(200).json({ success: true, action: "SESION_REABIERTA" });
+      return res.status(200).json({ success: true, action: "LECTURA_INICIAL_REQUERIDA" });
     }
 
     const { data: nuevoReporte, error: errReporte } = await supabase
@@ -308,12 +323,13 @@ export async function handleJornadaFlow(ctx, res) {
       return res.status(500).json({ success: false });
     }
 
-    await supabase.from("sesiones_whatsapp").insert({
+    const { error: errorSesion } = await supabase.from("sesiones_whatsapp").insert({
       whatsapp_remitente: phoneClean,
       reporte_activo_id: nuevoReporte.id,
       estado_espera: "ESPERANDO_CHECKIN_AUDIO",
       updated_at: new Date().toISOString(),
     });
+    if (errorSesion) throw errorSesion;
 
     let mensajePauta = "";
     if (equipo.pauta_preventiva_activa) {
@@ -359,7 +375,7 @@ export async function handleJornadaFlow(ctx, res) {
     const codigoScan = msgUpperC.replace("REPORTE:", "").trim();
     const { data: reporteActivo } = await supabase
       .from("reportes_diarios")
-      .select("*, equipos(id, descripcion_equipo, codigo_interno, patente, tipo_seguimiento)")
+      .select("*, equipos(id, descripcion_equipo, codigo_interno, patente, tipo_seguimiento, proyecto_actual_id)")
       .eq("id", sesion.reporte_activo_id)
       .maybeSingle();
     const equipoActivo = reporteActivo?.equipos;
@@ -374,25 +390,15 @@ export async function handleJornadaFlow(ctx, res) {
       return res.status(200).json({ success: true, action: "SESION_PENDIENTE_CHECKOUT" });
     }
 
-    const patenteActiva = (equipoActivo?.patente || "").toUpperCase();
-    const codigoActivo = (equipoActivo?.codigo_interno || "").toUpperCase();
+    const { equipo: nuevoEquipo, equiposAmbiguos: ambiguosScan } = await buscarEquipoPorTexto(supabase, codigoScan);
+    if (nuevoEquipo && (!personal.proyecto_actual_id || !equipoActivo ||
+      equipoActivo.proyecto_actual_id !== personal.proyecto_actual_id ||
+      nuevoEquipo.proyecto_actual_id !== personal.proyecto_actual_id)) {
+      await enviarMensajeWhatsApp(jid, phoneClean, "Ambos equipos deben pertenecer a tu obra asignada. Contacta al administrador si hubo un traslado.", !!audio, geminiKey);
+      return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_OTRA_OBRA" });
+    }
 
-    // Subpartes del código escaneado (ej: si viene "RTEX-0007 - LPPX-46")
-    const subpartesScan = codigoScan.split(/\s*[-–—]\s{1,}|\s{1,}[-–—]\s*|\s*[/|]\s*/).map(p => p.trim()).filter(Boolean);
-
-    const esMismoEquipo = equipoActivo && (
-      codigoActivo === codigoScan ||
-      codigoActivo.includes(codigoScan) ||
-      codigoScan.includes(codigoActivo) ||
-      (patenteActiva && (
-        patenteActiva === codigoScan ||
-        patenteActiva.endsWith(codigoScan) ||
-        codigoScan.includes(patenteActiva)
-      )) ||
-      subpartesScan.some(p => p === codigoActivo || (patenteActiva && p === patenteActiva))
-    );
-
-    if (esMismoEquipo) {
+    if (nuevoEquipo && nuevoEquipo.id === equipoActivo?.id) {
       await enviarMensajeWhatsApp(jid, phoneClean,
         `👷‍♂️ *¡Jornada Activa!* 🚜\n\nHola *${personal.nombre_completo}*, confirmamos que tu jornada para *${equipoActivo.descripcion_equipo}* (${formatEquipoLabel(equipoActivo)}) se encuentra activa y registrada con éxito.${RECORDATORIO_ESTADOS_OPERADOR}`,
         !!audio,
@@ -401,18 +407,21 @@ export async function handleJornadaFlow(ctx, res) {
       return res.status(200).json({ success: true, action: "SESION_YA_ACTIVA_MISMO_EQUIPO" });
     } else {
       // Flujo de RELEVO / CAMBIO DE EQUIPO (sin cerrar la jornada de la persona)
-      const { equipo: nuevoEquipo, equiposAmbiguos: ambiguosScan } = await buscarEquipoPorTexto(supabase, codigoScan);
-
       if (nuevoEquipo && nuevoEquipo.id !== equipoActivo?.id) {
+        if (nuevoEquipo.seguimiento_completo === false) {
+          await enviarMensajeWhatsApp(jid, phoneClean, "Este equipo no requiere una jornada por WhatsApp.", !!audio, geminiKey);
+          return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_SIN_SEGUIMIENTO" });
+        }
         const esVehiculoActivo = equipoActivo?.tipo_seguimiento === 'vehiculo';
         const esVehiculoNuevo = nuevoEquipo?.tipo_seguimiento === 'vehiculo';
         const labelLecturaActivo = esVehiculoActivo ? "Odómetro (km)" : "Horómetro";
         const labelLecturaNuevo = esVehiculoNuevo ? "Odómetro (km)" : "Horómetro";
 
-        await supabase.from("sesiones_whatsapp").update({
+        const { error: errorCambio } = await supabase.from("sesiones_whatsapp").update({
           estado_espera: `ESPERANDO_CAMBIO_EQUIPO:${nuevoEquipo.id}`,
           updated_at: new Date().toISOString()
-        }).eq("id", sesion.id);
+        }).eq("id", sesion.id).eq("reporte_activo_id", reporteActivo.id).eq("estado_espera", sesion.estado_espera);
+        if (errorCambio) throw errorCambio;
 
         const msgCambio =
           `🔄 *Cambio de Equipo / Relevo Detectado* 🚜💨\n\n` +
@@ -420,16 +429,15 @@ export async function handleJornadaFlow(ctx, res) {
           `Para registrar el traspaso y pasar a *${nuevoEquipo.descripcion_equipo}* (${formatEquipoLabel(nuevoEquipo)}), por favor indícanos por *audio o texto*:\n` +
           `1️⃣ *${labelLecturaActivo} de entrega* de ${equipoActivo?.descripcion_equipo || "equipo actual"}\n` +
           `2️⃣ *${labelLecturaNuevo} inicial* de ${nuevoEquipo.descripcion_equipo}\n\n` +
-          `💡 _Ejemplo: "Entrego con horómetro 4 y tomo la nueva máquina con horómetro 12"_\n\n` +
+          `💡 _Ejemplo: "Entrego con ${esVehiculoActivo ? "odómetro 84500" : "horómetro 2310"} y recibo con ${esVehiculoNuevo ? "odómetro 11700" : "horómetro 590"}"_\n\n` +
           `_(O escribe *CANCELAR* si deseas continuar en tu equipo actual)_`;
 
         await guardarMensajeChat(supabase, phoneClean, "model", msgCambio, "texto", sesion.reporte_activo_id);
         await enviarMensajeWhatsApp(jid, phoneClean, msgCambio, !!audio, geminiKey);
         return res.status(200).json({ success: true, action: "SOLICITAR_LECTURAS_CAMBIO_EQUIPO" });
       } else if (ambiguosScan) {
-        const listado = ambiguosScan.map(e => `• ${formatEquipoLabel(e)} — ${e.descripcion_equipo}`).join("\n");
         await enviarMensajeWhatsApp(jid, phoneClean,
-          `🤔 Encontré más de un equipo con ese código o patente para el relevo:\n\n${listado}\n\nPor favor responde con el *código interno* exacto.`,
+          "Encontré más de un equipo con ese código o patente. Responde con el *código interno* completo.",
           !!audio,
           geminiKey
         );
@@ -443,6 +451,67 @@ export async function handleJornadaFlow(ctx, res) {
         return res.status(200).json({ success: true, action: "EQUIPO_NO_ENCONTRADO_CAMBIO" });
       }
     }
+  }
+
+  if (sesion.estado_espera?.startsWith("ESPERANDO_CAMBIO_EQUIPO:") && (message || audio)) {
+    const nuevoEquipoId = sesion.estado_espera.split(":")[1];
+    const [nuevo, reporte] = await Promise.all([
+      supabase.from("equipos").select("*").eq("id", nuevoEquipoId).maybeSingle(),
+      supabase.from("reportes_diarios").select("*, equipos(*)").eq("id", sesion.reporte_activo_id).maybeSingle(),
+    ]);
+    if (nuevo.error || reporte.error) throw nuevo.error || reporte.error;
+    const equipoActivo = reporte.data?.equipos;
+    const nuevoEquipo = nuevo.data;
+    if (!personal.proyecto_actual_id || !equipoActivo || !nuevoEquipo ||
+      equipoActivo.proyecto_actual_id !== personal.proyecto_actual_id ||
+      nuevoEquipo.proyecto_actual_id !== personal.proyecto_actual_id) {
+      const { error } = await supabase.from("sesiones_whatsapp")
+        .update({ estado_espera: "SESION_ABIERTA_INTERMEDIA", updated_at: new Date().toISOString() })
+        .eq("id", sesion.id).eq("estado_espera", sesion.estado_espera).eq("reporte_activo_id", sesion.reporte_activo_id);
+      if (error) throw error;
+      await enviarMensajeWhatsApp(jid, phoneClean, "Cambio cancelado. Ambos equipos deben pertenecer a tu obra asignada.", false, geminiKey);
+      return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_OTRA_OBRA" });
+    }
+
+    const entregaVehiculo = equipoActivo.tipo_seguimiento === "vehiculo";
+    const recepcionVehiculo = nuevoEquipo.tipo_seguimiento === "vehiculo";
+    const texto = audio ? await transcribirAudioSupervisor(audio.data, audio.mimeType).catch(() => "") : message;
+    const [entrega, recepcion] = leerCambioEquipo(texto, entregaVehiculo, recepcionVehiculo);
+    const pedirLecturas = `Indica ambas lecturas en el mismo mensaje. Ejemplo: “Entrego con ${entregaVehiculo ? "odómetro 84500" : "horómetro 2310"} y recibo con ${recepcionVehiculo ? "odómetro 11700" : "horómetro 590"}”.`;
+    if (entrega === null || recepcion === null) {
+      await enviarMensajeWhatsApp(jid, phoneClean, pedirLecturas, !!audio, geminiKey);
+      return res.status(200).json({ success: true, action: "REINTENTO_CAMBIO_EQUIPO" });
+    }
+
+    const { data, error } = await supabase.rpc("cambiar_equipo_whatsapp", {
+      p_operador: personal.id, p_sesion: sesion.id, p_reporte: sesion.reporte_activo_id,
+      p_equipo: nuevoEquipoId, p_entrega: entrega, p_recepcion: recepcion,
+    });
+    if (error) throw error;
+    if (data?.estado !== "completado") {
+      const mensaje = {
+        obra_cambiada: "Cambio cancelado porque cambió la obra asignada.",
+        sin_seguimiento: "El equipo de destino ya no requiere una jornada por WhatsApp. Escribe CANCELAR para continuar.",
+        lecturas_invalidas: "La lectura de entrega debe ser igual o mayor a la de inicio del equipo actual. " + pedirLecturas,
+        reporte_existente: "Ya tienes un reporte de hoy para ese equipo. Escribe CANCELAR y contacta al administrador si necesitas volver a usarlo.",
+        sesion_cambiada: "La jornada cambió mientras se procesaba la solicitud. Revisa el equipo activo antes de intentar nuevamente.",
+      }[data?.estado] || "No se pudo guardar el cambio. Intenta nuevamente.";
+      await enviarMensajeWhatsApp(jid, phoneClean, mensaje, !!audio, geminiKey);
+      return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_NO_REGISTRADO" });
+    }
+
+    const confirmacion = `✅ *Cambio de equipo registrado.*\n` +
+      `Entrega de *${formatEquipoLabel(equipoActivo)}* con ${entrega.toLocaleString("es-CL")} ${entregaVehiculo ? "km" : "h"}.\n` +
+      `Inicio en *${formatEquipoLabel(nuevoEquipo)}* con ${recepcion.toLocaleString("es-CL")} ${recepcionVehiculo ? "km" : "h"}.\n\n` +
+      "Tu jornada continúa en el equipo recibido. ¿Con qué especialidad o actividad vas a iniciar?";
+    await guardarMensajeChat(supabase, phoneClean, "model", confirmacion, "texto", data.reporte_id);
+    await enviarMensajeWhatsApp(jid, phoneClean, confirmacion, !!audio, geminiKey);
+    return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_COMPLETADO" });
+  }
+
+  if (/\bentrego\b.*\b(?:recibo|tomo)\b/i.test(message || "")) {
+    await enviarMensajeWhatsApp(jid, phoneClean, "Escanea el QR del equipo que vas a recibir antes de enviar las lecturas del cambio.", false, geminiKey);
+    return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_REQUIERE_QR" });
   }
 
   // --- Manejo de IMAGEN (Evidencia) ---
@@ -615,8 +684,13 @@ export async function handleJornadaFlow(ctx, res) {
     resultado = { error: true, audio_ininteligible: !!audio };
   }
 
-  // --- CONTROL DE FALLBACK SI EL AUDIO NO SE PUDO ESCUCHAR O PROCESAR ---
-  if (resultado?.audio_ininteligible || resultado?.error) {
+  const textoCierre = (message || resultado?.detalles_texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const esFlujoCheckout = sesion.estado_espera?.startsWith("ESPERANDO_CHECKOUT_") ||
+    /\b(?:cierro|cerrar|cierre|termino|terminar|fin)(?:\s+(?:de|el|la|mi|del|de la))?\s+(?:jornada|turno)\b|\bcheck[ -]?out\b/.test(textoCierre) ||
+    /\b(?:horometro|odometro|kilometraje)\s+final\b/.test(textoCierre);
+
+  // El cierre puede validar texto aunque falle la interpretación del mensaje.
+  if ((resultado?.audio_ininteligible || resultado?.error) && (!esFlujoCheckout || audio)) {
     if (sesion.estado_espera === "ESPERANDO_CHECKOUT_AUDIO") {
       const msgErrorCheckout =
         `🎧 *No pudimos entender tu audio de cierre*\n\n` +
@@ -628,16 +702,6 @@ export async function handleJornadaFlow(ctx, res) {
       await guardarMensajeChat(supabase, phoneClean, "model", msgErrorCheckout, "texto", sesion.reporte_activo_id);
       await enviarMensajeWhatsApp(jid, phoneClean, msgErrorCheckout, false, geminiKey);
       return res.status(200).json({ success: true, action: "AUDIO_CHECKOUT_REINTENTO_TEXTO" });
-    }
-
-    if (sesion.estado_espera?.startsWith("ESPERANDO_CAMBIO_EQUIPO:")) {
-      const msgErrorCambio =
-        `🎧 *No pudimos entender el audio del cambio de equipo*\n\n` +
-        `Por favor escribe por **texto** el horómetro/odómetro de entrega del equipo actual y el inicial del nuevo equipo.\n` +
-        `_Ejemplo: "Entrego con 4 y tomo la nueva con 12"_`;
-      await guardarMensajeChat(supabase, phoneClean, "model", msgErrorCambio, "texto", sesion.reporte_activo_id);
-      await enviarMensajeWhatsApp(jid, phoneClean, msgErrorCambio, false, geminiKey);
-      return res.status(200).json({ success: true, action: "AUDIO_CAMBIO_EQUIPO_REINTENTO_TEXTO" });
     }
 
     if (sesion.estado_espera === "ESPERANDO_MOTIVO_FALLA" || Boolean(fallaPendienteDetalle)) {
@@ -655,115 +719,6 @@ export async function handleJornadaFlow(ctx, res) {
     await guardarMensajeChat(supabase, phoneClean, "model", msgAudioError, "texto", sesion.reporte_activo_id);
     await enviarMensajeWhatsApp(jid, phoneClean, msgAudioError, false, geminiKey);
     return res.status(200).json({ success: true, action: "AUDIO_ININTELIGIBLE" });
-  }
-
-  // --- SUB-FLUJO: CAPTURA DE LECTURAS PARA CAMBIO DE EQUIPO / RELEVO ---
-  if (sesion.estado_espera?.startsWith("ESPERANDO_CAMBIO_EQUIPO:")) {
-    const nuevoEquipoId = sesion.estado_espera.split(":")[1];
-    const { data: nuevoEquipo } = await supabase
-      .from("equipos")
-      .select("*, proyectos(*)")
-      .eq("id", nuevoEquipoId)
-      .maybeSingle();
-
-    const { data: reporteActivo } = await supabase
-      .from("reportes_diarios")
-      .select("*, equipos(*)")
-      .eq("id", sesion.reporte_activo_id)
-      .maybeSingle();
-    const equipoActivo = reporteActivo?.equipos;
-
-    if (nuevoEquipo && equipoActivo) {
-      const textoEvaluar = (resultado?.detalles_texto || message || "").trim();
-      const cleanNum = convertirPalabrasANumeros(textoEvaluar).replace(/,/g, ".");
-      const nums = (cleanNum.match(/\d+(?:\.\d+)?/g) || []).map(Number);
-
-      const esVehiculoActivo = equipoActivo.tipo_seguimiento === 'vehiculo';
-      const esVehiculoNuevo = nuevoEquipo.tipo_seguimiento === 'vehiculo';
-
-      let lecturaEntrega = resultado?.horometro_final ?? (resultado?.km_final ?? (nums.length >= 1 ? nums[0] : null));
-      let lecturaInicio = resultado?.horometro_inicial ?? (nums.length >= 2 ? nums[1] : (esVehiculoNuevo ? (nuevoEquipo.ultimo_km || 0) : (nuevoEquipo.ultimo_horometro || 0)));
-
-      if (lecturaEntrega !== null) {
-        // 1. Cerrar tramo en el equipo anterior
-        const updateAnterior = { estado_final: "Disponible" };
-        if (esVehiculoActivo) {
-          updateAnterior.km_final = lecturaEntrega;
-        } else {
-          updateAnterior.horometro_final = lecturaEntrega;
-        }
-        await supabase.from("reportes_diarios").update(updateAnterior).eq("id", reporteActivo.id);
-
-        const labelEntrega = esVehiculoActivo ? `odómetro ${lecturaEntrega} km` : `horómetro ${lecturaEntrega} hrs`;
-        await supabase.from("eventos_jornada").insert({
-          reporte_id: reporteActivo.id,
-          estado_hito: "Disponible",
-          hora_evento: new Date().toISOString(),
-          nota_transcripcion: `Término de tramo por cambio de equipo: Entrega con ${labelEntrega}. Paso a ${nuevoEquipo.descripcion_equipo} (${formatEquipoLabel(nuevoEquipo)}).`
-        });
-
-        // 2. Crear o asociar reporte de hoy en nuevo equipo
-        const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Santiago" });
-        let { data: reporteNuevo } = await supabase
-          .from("reportes_diarios")
-          .select("id")
-          .eq("equipo_id", nuevoEquipo.id)
-          .eq("operador_id", personal.id)
-          .eq("fecha", hoy)
-          .maybeSingle();
-
-        if (!reporteNuevo) {
-          const insertNuevo = {
-            equipo_id: nuevoEquipo.id,
-            operador_id: personal.id,
-            fecha: hoy,
-            estado_final: "Equipo Operativo",
-            ...(esVehiculoNuevo ? { km_inicial: lecturaInicio } : { horometro_inicio: lecturaInicio })
-          };
-          const { data: nRep } = await supabase
-            .from("reportes_diarios")
-            .insert(insertNuevo)
-            .select()
-            .single();
-          reporteNuevo = nRep;
-        }
-
-        const labelInicio = esVehiculoNuevo ? `odómetro inicial ${lecturaInicio} km` : `horómetro inicial ${lecturaInicio} hrs`;
-        await supabase.from("eventos_jornada").insert({
-          reporte_id: reporteNuevo.id,
-          estado_hito: "Trabajando",
-          hora_evento: new Date().toISOString(),
-          nota_transcripcion: `Inicio de tramo por relevo/cambio: ${labelInicio}. Procedente de ${equipoActivo.descripcion_equipo} (${formatEquipoLabel(equipoActivo)}).`
-        });
-
-        await supabase.from("sesiones_whatsapp").update({
-          reporte_activo_id: reporteNuevo.id,
-          estado_espera: "SESION_ABIERTA_INTERMEDIA",
-          updated_at: new Date().toISOString()
-        }).eq("id", sesion.id);
-
-        const sufijoActivo = esVehiculoActivo ? "km" : "hrs";
-        const sufijoNuevo = esVehiculoNuevo ? "km" : "hrs";
-        const msgConfirmacionCambio =
-          `✅ *¡Cambio de Equipo Confirmado con Éxito!* 🚜💨\n\n` +
-          `• *Entrega ${equipoActivo.descripcion_equipo}:* ${lecturaEntrega} ${sufijoActivo}\n` +
-          `• *Recepción ${nuevoEquipo.descripcion_equipo}:* ${lecturaInicio} ${sufijoNuevo}\n\n` +
-          `📌 *Tu jornada continúa activa.* Toda la trazabilidad de tu día está guardada.\n` +
-          `Ahora tus próximas actualizaciones registrarán para *${nuevoEquipo.descripcion_equipo}* (${formatEquipoLabel(nuevoEquipo)}).\n\n` +
-          `🏗️ *¿Con qué especialidad o actividad vas a iniciar en este equipo?*`;
-
-        await guardarMensajeChat(supabase, phoneClean, "model", msgConfirmacionCambio, "texto", reporteNuevo.id);
-        await enviarMensajeWhatsApp(jid, phoneClean, msgConfirmacionCambio, !!audio, geminiKey);
-        return res.status(200).json({ success: true, action: "CAMBIO_EQUIPO_COMPLETADO" });
-      } else {
-        const msgPedir =
-          `⚠️ *Lectura de entrega requerida*\n\n` +
-          `Por favor indícanos el ${esVehiculoActivo ? "odómetro" : "horómetro"} con el que entregas *${equipoActivo.descripcion_equipo}*.\n` +
-          `_Ejemplo: "Entrego con horómetro 4.5"_`;
-        await enviarMensajeWhatsApp(jid, phoneClean, msgPedir, !!audio, geminiKey);
-        return res.status(200).json({ success: true, action: "REINTENTO_CAMBIO_EQUIPO" });
-      }
-    }
   }
 
   // --- SUB-FLUJO: CAPTURA DE MOTIVO DE FALLA CUANDO ESTÁ PENDIENTE DE DETALLE ---
@@ -955,7 +910,7 @@ export async function handleJornadaFlow(ctx, res) {
         resultado.es_falla_critica = false;
       }
       if (resultado.tipo_evento === "Detenido por Falla") {
-        const esCierreJornada = sesion.estado_espera === "ESPERANDO_CHECKOUT_AUDIO" || resultado.horometro_final != null || resultado.km_final != null;
+        const esCierreJornada = sesion.estado_espera?.startsWith("ESPERANDO_CHECKOUT_");
         console.log(`[jornadaHandler] 🛡️ Guardrail: Cambiando tipo_evento a ${esCierreJornada ? "CIERRE" : "Disponible"}.`);
         resultado.tipo_evento = esCierreJornada ? "CIERRE" : "Disponible";
       }
@@ -988,12 +943,6 @@ export async function handleJornadaFlow(ctx, res) {
   }
 
   // ¿Es cierre de jornada o estamos en algún sub-flujo de checkout?
-  const esFlujoCheckout =
-    resultado.tipo_evento === "CIERRE" ||
-    resultado.horometro_final != null ||
-    resultado.km_final != null ||
-    (sesion.estado_espera && sesion.estado_espera.startsWith("ESPERANDO_CHECKOUT_"));
-
   if (esFlujoCheckout) {
     const contextCierre = {
       ...ctx,

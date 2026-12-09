@@ -8,7 +8,7 @@ import { formatEquipoLabel } from "../../equipoLabel.js";
 import { extraerCargaCombustible, registrarCargaCombustible } from "../services/combustibleService.js";
 import { evaluarFallaTexto, registrarFallaEquipo } from "../services/fallaService.js";
 import { compilarYSubirPDF } from "../services/cierreAutomaticoService.js";
-import { convertirPalabrasANumeros } from "../../gemini.js";
+import { leerMedidor, lecturaValida } from "../services/lecturasJornada.js";
 
 const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "evidencias-montaje";
 
@@ -49,21 +49,6 @@ export async function handleCierreFlow(ctx, res) {
     ? Number(reporteActual?.km_inicial || 0)
     : Number(reporteActual?.horometro_inicio || 0);
 
-  // Intentar extraer lectura final numérica del resultado de Gemini o del mensaje
-  let lecturaFinal = esVehiculo
-    ? (resultado.km_final ?? reporteActual?.km_final)
-    : (resultado.horometro_final ?? reporteActual?.horometro_final);
-
-  if (lecturaFinal === null || lecturaFinal === undefined) {
-    const cleanNum = convertirPalabrasANumeros(mensajeRaw).replace(/,/g, ".");
-    const matchNum = cleanNum.match(/(?:horometro(?:\s+final)?|odometro(?:\s+final)?|kilometraje(?:\s+final)?|final)\s*(?:de|en|:)?\s*(\d[\d.]*)/i) ||
-      cleanNum.match(/\b(\d{1,7}(?:\.\d+)?)\b/);
-    if (matchNum) {
-      const val = parseFloat(matchNum[1]);
-      if (!Number.isNaN(val)) lecturaFinal = val;
-    }
-  }
-
   const estadoEsperaActual = sesion.estado_espera;
 
   // Consultar el último mensaje del bot para saber qué se le preguntó al operador
@@ -94,6 +79,10 @@ export async function handleCierreFlow(ctx, res) {
   const enPasoFallaDetalle = estadoEsperaActual === "ESPERANDO_CHECKOUT_FALLA_DETALLE" || botPreguntoFallaDetalle;
   const enPasoFalla = (estadoEsperaActual === "ESPERANDO_CHECKOUT_FALLA" || botPreguntoFalla) && !enPasoFallaDetalle;
   const enPasoLectura = !enPasoCombustible && !enPasoFalla && !enPasoFallaDetalle;
+  const lecturaGuardada = lecturaValida(esVehiculo ? reporteActual.km_final : reporteActual.horometro_final);
+  const lecturaFinal = enPasoLectura
+    ? leerMedidor(audio ? resultado.detalles_texto : mensajeRaw, esVehiculo, "final") ?? lecturaGuardada
+    : lecturaGuardada;
 
   // Analizar datos de combustible en el mensaje (solo admite número puro si estamos en el paso de combustible)
   const cargaInfo = extraerCargaCombustible(mensajeRaw, { contextoEsperandoCombustible: enPasoCombustible });
@@ -103,7 +92,7 @@ export async function handleCierreFlow(ctx, res) {
   // ============================================================
   // PASO 1: VALIDACIÓN Y SOLICITUD DE HORÓMETRO / ODÓMETRO FINAL
   // ============================================================
-  if (enPasoLectura && (lecturaFinal === null || lecturaFinal === undefined)) {
+  if (lecturaFinal === null || lecturaFinal < lecturaInicio) {
     try {
       await supabase
         .schema("maquinaria")
@@ -115,7 +104,8 @@ export async function handleCierreFlow(ctx, res) {
     const msgPedirLectura =
       `🏁 *Término de Jornada Iniciado*\n\n` +
       `Hola *${personal.nombre_completo}*, para consolidar tu turno y generar el *Reporte Diario en PDF*, por favor indícanos por *texto o nota de voz*:\n\n` +
-      `1️⃣ *${nombreLectura}* _(ej: ${esVehiculo ? "84.500 km" : "2.310 hrs"})_`;
+      `1️⃣ *${nombreLectura}* _(ej: ${esVehiculo ? "84.500 km" : "2.310 hrs"})_` +
+      (lecturaFinal !== null ? `\nLa lectura debe ser igual o mayor a la de inicio (${lecturaInicio} ${unidadLectura}).` : "");
 
     await guardarMensajeChat(supabase, phoneClean, "model", msgPedirLectura, "texto", sesion.reporte_activo_id);
     await enviarMensajeWhatsApp(jid, phoneClean, msgPedirLectura, !!audio, geminiKey);
