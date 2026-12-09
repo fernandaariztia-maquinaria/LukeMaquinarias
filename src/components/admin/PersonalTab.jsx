@@ -1,7 +1,8 @@
-import React, { useState } from "react";
-import { Plus, Pencil, Save, X, Trash2, MoreVertical, KeyRound } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Plus, Pencil, X, Trash2, MoreVertical, KeyRound } from "lucide-react";
 import FormRow from "./Shared/FormRow";
 import SearchableSelect from "./Shared/SearchableSelect";
+import EditPersonalDialog from "./EditPersonalDialog";
 import { fetchWithWebSession } from "../../lib/supabase-client";
 import { opcionesTurnoPersonal } from "../../lib/turnos-personal";
 
@@ -129,6 +130,7 @@ export default function PersonalTab({ hookProps }) {
   } = hookProps;
 
   const [showForm, setShowForm] = useState(false);
+  const rowActionRef = useRef(null);
   const [activeMenuId, setActiveMenuId] = useState(null);
   const [inviteTarget, setInviteTarget] = useState(null); // { id, nombre_completo, email }
   const [inviteEmail, setInviteEmail] = useState("");
@@ -150,8 +152,7 @@ export default function PersonalTab({ hookProps }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           personal_id: inviteTarget.id,
-          email: inviteEmail,
-          redirectTo: `${window.location.origin}/reset-password`
+          email: inviteEmail
         })
       });
       const json = await r.json();
@@ -261,6 +262,9 @@ export default function PersonalTab({ hookProps }) {
               <input style={inputStyle} placeholder="ejemplo@correo.com"
                 value={formPersonal.email || ""}
                 onChange={e => setFormPersonal(p => ({ ...p, email: e.target.value }))} />
+              <small style={{ display: "block", marginTop: 4, color: "var(--color-text-muted)" }}>
+                Envía la invitación desde Dar acceso web después de guardar.
+              </small>
             </FormRow>
             <FormRow label="Especialidad">
               <select style={selectStyle} value={formPersonal.especialidad_id}
@@ -310,305 +314,184 @@ export default function PersonalTab({ hookProps }) {
           </thead>
           <tbody>
             {personalPaginado.data.map((p, idx) => {
-              const isEditing = editingPersonalId === p.id;
               return (
                 <tr key={p.id} style={{ background: idx % 2 === 0 ? "transparent" : "rgba(16, 185, 129, 0.02)" }}>
-                  {isEditing ? (
-                    <>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <input
-                          style={{ ...inputStyle, padding: "6px 10px" }}
-                          placeholder="Foto URL"
-                          value={formEditPersonal.foto_url}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, foto_url: e.target.value }))}
+                  <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.foto_url ? (
+                      <img
+                        src={p.foto_url}
+                        alt={p.nombre_completo}
+                        style={{
+                          width: "28px", height: "28px", borderRadius: "50%",
+                          objectFit: "cover", border: "1px solid var(--border-container)"
+                        }}
+                      />
+                    ) : (
+                      <div style={{
+                        width: "28px", height: "28px", borderRadius: "50%",
+                        background: "rgba(16, 185, 129, 0.15)", display: "flex",
+                        alignItems: "center", justifyContent: "center", fontSize: "10px",
+                        fontWeight: 700, color: "var(--color-primary-hover)", border: "1px solid var(--border-container)"
+                      }}>
+                        {p.nombre_completo.split(" ").map(n => n[0]).slice(0, 2).join("")}
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text)", fontWeight: 600, fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.nombre_completo}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)", whiteSpace: "nowrap" }}>
+                    {p.rut}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.email || <span style={{ color: "var(--color-text-muted)", fontSize: "11px", fontStyle: "italic" }}>Sin login</span>}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)", whiteSpace: "nowrap" }}>
+                    {p.whatsapp}
+                  </td>
+                  <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
+                    <span style={{ background: `${rolColors[p.rol]}22`, color: rolColors[p.rol] || "#94a3b8", borderRadius: "12px", padding: "3px 10px", fontSize: "11px", fontWeight: 700 }}>
+                      {p.rol}
+                    </span>
+                  </td>
+                  <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.especialidades ? (
+                      <span style={{
+                        background: `${p.especialidades.color || "#6b7280"}22`,
+                        color: p.especialidades.color || "#6b7280",
+                        borderRadius: "12px", padding: "3px 10px",
+                        fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap"
+                      }}>
+                        {p.especialidades.nombre_oficial}
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--color-text-muted)", fontSize: "12px" }}>—</span>
+                    )}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.proyectos ? `${p.proyectos.codigo_cc} — ${p.proyectos.nombre_proyecto.slice(0, 35)}${p.proyectos.nombre_proyecto.length > 35 ? "..." : ""}` : "—"}
+                  </td>
+                  <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
+                    {p.turno_tipo} · {p.jornada_tipo}
+                  </td>
+                  <td style={{ padding: "12px 16px", position: "relative", borderBottom: "1px solid var(--border-container)", zIndex: activeMenuId === p.id ? 10 : "auto" }}>
+                    <button
+                      type="button"
+                      aria-label={"Acciones de " + p.nombre_completo}
+                      aria-expanded={activeMenuId === p.id}
+                      onClick={event => {
+                        rowActionRef.current = event.currentTarget;
+                        setActiveMenuId(activeMenuId === p.id ? null : p.id);
+                      }}
+                      style={{
+                        background: "var(--bg-sidebar)", border: "1px solid var(--border-sidebar)",
+                        color: "var(--color-text-muted)", borderRadius: "6px", padding: "6px 8px",
+                        cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center"
+                      }}
+                    >
+                      <MoreVertical size={16} />
+                    </button>
+                    {activeMenuId === p.id && (
+                      <>
+                        <div
+                          style={{ position: "fixed", inset: 0, zIndex: 998 }}
+                          onClick={() => setActiveMenuId(null)}
                         />
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <input
-                          style={{ ...inputStyle, padding: "6px 10px" }}
-                          value={formEditPersonal.nombre_completo}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, nombre_completo: e.target.value }))}
-                        />
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <input
-                          style={{ ...inputStyle, padding: "6px 10px" }}
-                          value={formEditPersonal.rut}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, rut: formatRut(e.target.value) }))}
-                        />
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <input
-                          style={{ ...inputStyle, padding: "6px 10px" }}
-                          placeholder="correo@ejemplo.com"
-                          value={formEditPersonal.email || ""}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, email: e.target.value }))}
-                        />
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <input
-                          style={{ ...inputStyle, padding: "6px 10px" }}
-                          value={formEditPersonal.whatsapp}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, whatsapp: e.target.value }))}
-                        />
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <select
-                          style={{ ...selectStyle, padding: "6px 10px" }}
-                          value={formEditPersonal.rol}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, rol: e.target.value }))}
-                        >
-                          {["Operador", "Supervisor", "Rigger", "Jefe de Area", "Administrador"].map(rol => (
-                            <option key={rol} value={rol}>{rol}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <select
-                          style={{ ...selectStyle, padding: "6px 10px" }}
-                          value={formEditPersonal.especialidad_id || ""}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, especialidad_id: e.target.value || null }))}
-                        >
-                          <option value="">Sin especialidad</option>
-                          {(especialidades?.data || []).map(esp => (
-                            <option key={esp.id} value={esp.id}>{esp.nombre_oficial}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <SearchableSelect
-                          options={[
-                            { value: "", label: "Sin asignar" },
-                            ...(proyectosCompleto?.data || []).map(o => ({
-                              value: o.id,
-                              label: `${o.codigo_cc} — ${o.nombre_proyecto}`
-                            }))
-                          ]}
-                          value={formEditPersonal.proyecto_actual_id || ""}
-                          onChange={val => setFormEditPersonal(prev => ({ ...prev, proyecto_actual_id: val || null }))}
-                          selectStyle={{ padding: "6px 10px", minHeight: "32px" }}
-                        />
-                      </td>
-                      <td style={{ padding: "8px 16px", display: "flex", gap: "4px", borderBottom: "1px solid var(--border-container)" }}>
-                        <select
-                          style={{ ...selectStyle, padding: "6px 10px", width: "106px" }}
-                          value={formEditPersonal.turno_tipo}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, turno_tipo: e.target.value }))}
-                        >
-                          {opcionesTurnoPersonal(formEditPersonal.turno_tipo).map(t => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                        </select>
-                        <select
-                          style={{ ...selectStyle, padding: "6px 10px", width: "80px" }}
-                          value={formEditPersonal.jornada_tipo}
-                          onChange={e => setFormEditPersonal(prev => ({ ...prev, jornada_tipo: e.target.value }))}
-                        >
-                          <option value="Dia">Día</option>
-                          <option value="Noche">Noche</option>
-                        </select>
-                      </td>
-                      <td style={{ padding: "8px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <div style={{ display: "flex", gap: "8px" }}>
+                        <div style={{
+                          position: "absolute",
+                          right: "16px",
+                          top: "40px",
+                          background: "var(--bg-container, #1e293b)",
+                          border: "1px solid var(--border-container, #334155)",
+                          borderRadius: "8px",
+                          boxShadow: "0 10px 25px rgba(0,0,0,0.3)",
+                          zIndex: 999,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "4px",
+                          padding: "6px",
+                          minWidth: "175px"
+                        }}>
                           <button
-                            onClick={handleGuardarPersonal}
-                            disabled={saving}
-                            style={{
-                              background: "#16a34a", border: "none", color: "white",
-                              borderRadius: "6px", padding: "6px 12px", fontSize: "12px",
-                              fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: "4px"
+                            onClick={() => {
+                              setEditingPersonalId(p.id);
+                              setFormEditPersonal({
+                                nombre_completo: p.nombre_completo,
+                                rut: p.rut,
+                                whatsapp: p.whatsapp,
+                                rol: p.rol,
+                                proyecto_actual_id: p.proyecto_actual_id,
+                                especialidad_id: p.especialidad_id || "",
+                                turno_tipo: p.turno_tipo || "14x14",
+                                jornada_tipo: p.jornada_tipo || "Dia",
+                                foto_url: p.foto_url || "",
+                                email: p.email || ""
+                              });
+                              setActiveMenuId(null);
                             }}
+                            style={{
+                              background: "transparent", border: "none",
+                              color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",
+                              fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                              display: "flex", alignItems: "center", gap: "8px", width: "100%",
+                              textAlign: "left"
+                            }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}
                           >
-                            <Save size={12} /> Guardar
+                            <Pencil size={12} color="var(--color-primary)" />
+                            <span>Editar ficha</span>
                           </button>
-                          <button
-                            onClick={() => setEditingPersonalId(null)}
-                            disabled={saving}
-                            style={{
-                              background: "#64748b", border: "none", color: "white",
-                              borderRadius: "6px", padding: "6px 12px", fontSize: "12px",
-                              fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: "4px"
+                          {hookProps.rolActual === "Administrador" && ((p.estado_acceso_web === "activo" || p.estado_acceso_web === "sin_verificar") ? (
+                            <div style={{ padding: "8px 12px", fontSize: "12px", color: "var(--color-text-muted)" }}>
+                              {p.estado_acceso_web === "activo" ? "Acceso web activo" : "Acceso web por verificar"}
+                            </div>
+                          ) : <button
+                            onClick={() => {
+                              setInviteTarget({ id: p.id, nombre_completo: p.nombre_completo });
+                              setInviteEmail(p.email || "");
+                              setInviteMsg("");
+                              setActiveMenuId(null);
                             }}
+                            style={{
+                              background: "transparent", border: "none",
+                              color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",
+                              fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                              display: "flex", alignItems: "center", gap: "8px", width: "100%",
+                              textAlign: "left"
+                            }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}
                           >
-                            <X size={12} /> Cancelar
+                            <KeyRound size={12} color="var(--color-primary)" />
+                            <span>{p.estado_acceso_web === "pendiente" ? "Reenviar invitación" : "Dar acceso web"}</span>
+                          </button>)}
+                          <hr style={{ border: "none", borderTop: "1px solid var(--border-container, #334155)", margin: "4px 0" }} />
+                          <button
+                            onClick={() => { handleDelete("/api/personal", p.id, () => { personalPaginado.refresh(); personalCompleto.refresh(); }); setActiveMenuId(null); }}
+                            style={{
+                              background: "transparent", border: "none",
+                              color: "#ef4444", borderRadius: "6px", padding: "8px 12px",
+                              fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                              display: "flex", alignItems: "center", gap: "8px", width: "100%",
+                              textAlign: "left"
+                            }}
+                            onMouseEnter={e => e.currentTarget.style.background = "rgba(239, 68, 68, 0.1)"}
+                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}
+                          >
+                            <Trash2 size={12} />
+                            <span>Eliminar</span>
                           </button>
                         </div>
-                      </td>
-                    </>
-                  ) : (
-                    <>
-                      <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.foto_url ? (
-                          <img
-                            src={p.foto_url}
-                            alt={p.nombre_completo}
-                            style={{
-                              width: "28px", height: "28px", borderRadius: "50%",
-                              objectFit: "cover", border: "1px solid var(--border-container)"
-                            }}
-                          />
-                        ) : (
-                          <div style={{
-                            width: "28px", height: "28px", borderRadius: "50%",
-                            background: "rgba(16, 185, 129, 0.15)", display: "flex",
-                            alignItems: "center", justifyContent: "center", fontSize: "10px",
-                            fontWeight: 700, color: "var(--color-primary-hover)", border: "1px solid var(--border-container)"
-                          }}>
-                            {p.nombre_completo.split(" ").map(n => n[0]).slice(0, 2).join("")}
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text)", fontWeight: 600, fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.nombre_completo}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)", whiteSpace: "nowrap" }}>
-                        {p.rut}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.email || <span style={{ color: "var(--color-text-muted)", fontSize: "11px", fontStyle: "italic" }}>Sin login</span>}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)", whiteSpace: "nowrap" }}>
-                        {p.whatsapp}
-                      </td>
-                      <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        <span style={{ background: `${rolColors[p.rol]}22`, color: rolColors[p.rol] || "#94a3b8", borderRadius: "12px", padding: "3px 10px", fontSize: "11px", fontWeight: 700 }}>
-                          {p.rol}
-                        </span>
-                      </td>
-                      <td style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.especialidades ? (
-                          <span style={{
-                            background: `${p.especialidades.color || "#6b7280"}22`,
-                            color: p.especialidades.color || "#6b7280",
-                            borderRadius: "12px", padding: "3px 10px",
-                            fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap"
-                          }}>
-                            {p.especialidades.nombre_oficial}
-                          </span>
-                        ) : (
-                          <span style={{ color: "var(--color-text-muted)", fontSize: "12px" }}>—</span>
-                        )}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.proyectos ? `${p.proyectos.codigo_cc} — ${p.proyectos.nombre_proyecto.slice(0, 35)}${p.proyectos.nombre_proyecto.length > 35 ? "..." : ""}` : "—"}
-                      </td>
-                      <td style={{ padding: "12px 16px", color: "var(--color-text-muted)", fontSize: "13px", borderBottom: "1px solid var(--border-container)" }}>
-                        {p.turno_tipo} · {p.jornada_tipo}
-                      </td>
-                      <td style={{ padding: "12px 16px", position: "relative", borderBottom: "1px solid var(--border-container)", zIndex: activeMenuId === p.id ? 10 : "auto" }}>
-                        <button
-                          onClick={() => setActiveMenuId(activeMenuId === p.id ? null : p.id)}
-                          style={{
-                            background: "var(--bg-sidebar)", border: "1px solid var(--border-sidebar)",
-                            color: "var(--color-text-muted)", borderRadius: "6px", padding: "6px 8px",
-                            cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center"
-                          }}
-                        >
-                          <MoreVertical size={16} />
-                        </button>
-                        {activeMenuId === p.id && (
-                          <>
-                            <div 
-                              style={{ position: "fixed", inset: 0, zIndex: 998 }} 
-                              onClick={() => setActiveMenuId(null)} 
-                            />
-                            <div style={{
-                              position: "absolute",
-                              right: "16px",
-                              top: "40px",
-                              background: "var(--bg-container, #1e293b)",
-                              border: "1px solid var(--border-container, #334155)",
-                              borderRadius: "8px",
-                              boxShadow: "0 10px 25px rgba(0,0,0,0.3)",
-                              zIndex: 999,
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: "4px",
-                              padding: "6px",
-                              minWidth: "175px"
-                            }}>
-                              <button
-                                onClick={() => {
-                                  setEditingPersonalId(p.id);
-                                  setFormEditPersonal({
-                                    nombre_completo: p.nombre_completo,
-                                    rut: p.rut,
-                                    whatsapp: p.whatsapp,
-                                    rol: p.rol,
-                                    proyecto_actual_id: p.proyecto_actual_id,
-                                    especialidad_id: p.especialidad_id || "",
-                                    turno_tipo: p.turno_tipo || "14x14",
-                                    jornada_tipo: p.jornada_tipo || "Dia",
-                                    foto_url: p.foto_url || "",
-                                    email: p.email || ""
-                                  });
-                                  setActiveMenuId(null);
-                                }}
-                                style={{
-                                  background: "transparent", border: "none",
-                                  color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",
-                                  fontSize: "12px", fontWeight: 600, cursor: "pointer",
-                                  display: "flex", alignItems: "center", gap: "8px", width: "100%",
-                                  textAlign: "left"
-                                }}
-                                onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
-                                onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                              >
-                                <Pencil size={12} color="var(--color-primary)" />
-                                <span>Editar</span>
-                              </button>
-                              {hookProps.rolActual === "Administrador" && ((p.estado_acceso_web === "activo" || p.estado_acceso_web === "sin_verificar") ? (
-                                <div style={{ padding: "8px 12px", fontSize: "12px", color: "var(--color-text-muted)" }}>
-                                  {p.estado_acceso_web === "activo" ? "Acceso web activo" : "Acceso web por verificar"}
-                                </div>
-                              ) : <button
-                                onClick={() => {
-                                  setInviteTarget({ id: p.id, nombre_completo: p.nombre_completo });
-                                  setInviteEmail(p.email || "");
-                                  setInviteMsg("");
-                                  setActiveMenuId(null);
-                                }}
-                                style={{
-                                  background: "transparent", border: "none",
-                                  color: "var(--color-text)", borderRadius: "6px", padding: "8px 12px",
-                                  fontSize: "12px", fontWeight: 600, cursor: "pointer",
-                                  display: "flex", alignItems: "center", gap: "8px", width: "100%",
-                                  textAlign: "left"
-                                }}
-                                onMouseEnter={e => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
-                                onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                              >
-                                <KeyRound size={12} color="var(--color-primary)" />
-                                <span>{p.estado_acceso_web === "pendiente" ? "Reenviar invitación" : "Dar acceso web"}</span>
-                              </button>)}
-                              <hr style={{ border: "none", borderTop: "1px solid var(--border-container, #334155)", margin: "4px 0" }} />
-                              <button
-                                onClick={() => { handleDelete("/api/personal", p.id, () => { personalPaginado.refresh(); personalCompleto.refresh(); }); setActiveMenuId(null); }}
-                                style={{
-                                  background: "transparent", border: "none",
-                                  color: "#ef4444", borderRadius: "6px", padding: "8px 12px",
-                                  fontSize: "12px", fontWeight: 600, cursor: "pointer",
-                                  display: "flex", alignItems: "center", gap: "8px", width: "100%",
-                                  textAlign: "left"
-                                }}
-                                onMouseEnter={e => e.currentTarget.style.background = "rgba(239, 68, 68, 0.1)"}
-                                onMouseLeave={e => e.currentTarget.style.background = "transparent"}
-                              >
-                                <Trash2 size={12} />
-                                <span>Eliminar</span>
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </td>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </td>
                 </tr>
               );
             })}
             {personalPaginado.data.length === 0 && (
               <tr>
-                <td colSpan={8} style={{ padding: "32px", textAlign: "center", color: "var(--color-text-muted)", fontSize: "13px" }}>
+                <td colSpan={10} style={{ padding: "32px", textAlign: "center", color: "var(--color-text-muted)", fontSize: "13px" }}>
                   No hay trabajadores registrados o no coinciden con la búsqueda.
                 </td>
               </tr>
@@ -617,6 +500,29 @@ export default function PersonalTab({ hookProps }) {
         </table>
         <Paginador api={personalPaginado} label="trabajadores" />
       </div>
+
+      {editingPersonalId && (
+        <EditPersonalDialog
+          key={editingPersonalId}
+          draft={formEditPersonal}
+          proyectos={proyectosCompleto?.data || []}
+          especialidades={especialidades?.data || []}
+          saving={saving}
+          onChange={(name, value) => setFormEditPersonal(previous => ({
+            ...previous,
+            [name]: name === "rut" ? formatRut(value) : value,
+          }))}
+          onClose={() => {
+            setEditingPersonalId(null);
+            requestAnimationFrame(() => rowActionRef.current?.focus());
+          }}
+          onSave={async () => {
+            const error = await handleGuardarPersonal();
+            if (!error) requestAnimationFrame(() => rowActionRef.current?.focus());
+            return error;
+          }}
+        />
+      )}
 
       {inviteTarget && (
         <div style={{

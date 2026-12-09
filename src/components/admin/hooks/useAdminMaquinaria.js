@@ -363,8 +363,7 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
   // Guardar Personal
   const handleGuardarPersonal = async () => {
     if (!formEditPersonal.nombre_completo || !formEditPersonal.rut || !formEditPersonal.whatsapp || !formEditPersonal.rol) {
-      showMsg("❌ Nombre, RUT, WhatsApp y Rol son obligatorios", false);
-      return;
+      return "Completa nombre, RUT, WhatsApp y rol.";
     }
     setSaving(true);
     try {
@@ -387,11 +386,12 @@ export function useAdminMaquinaria(proyectoActivoId, rolActual = null) {
         setEditingPersonalId(null);
         personalPaginado.refresh();
         personalCompleto.refresh();
+        return null;
       } else {
-        showMsg(`❌ Error: ${json.error || json.message}`, false);
+        return json.error || json.message || "No se pudieron guardar los cambios.";
       }
     } catch (e) {
-      showMsg(`❌ ${e.message}`, false);
+      return e.message || "No se pudieron guardar los cambios.";
     } finally {
       setSaving(false);
     }
