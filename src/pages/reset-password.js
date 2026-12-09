@@ -10,6 +10,8 @@ export default function ResetPassword() {
   const [ready, setReady] = useState(false);
   const [invite, setInvite] = useState(null);
   const [activating, setActivating] = useState(false);
+  const [invalidInvite, setInvalidInvite] = useState(false);
+  const [checkingRecovery, setCheckingRecovery] = useState(true);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
@@ -22,26 +24,44 @@ export default function ResetPassword() {
       setInvite(fragment.get("invite"));
       return;
     }
+    if (fragment.has("error") || new URLSearchParams(window.location.search).has("error")) {
+      setCheckingRecovery(false);
+      return;
+    }
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setReady(true);
     });
 
     // Si la sesión de recuperación ya se estableció antes de montar el listener
+    let mounted = true;
+    const stopChecking = () => { if (mounted) setCheckingRecovery(false); };
+    const deadline = window.setTimeout(stopChecking, 12000);
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) setReady(true);
-    });
+      if (mounted && session) setReady(true);
+    }).then(stopChecking, stopChecking);
 
-    return () => subscription?.unsubscribe();
+    return () => {
+      mounted = false;
+      window.clearTimeout(deadline);
+      subscription.unsubscribe();
+    };
   }, [supabase]);
 
   const handleActivate = async () => {
+    if (!invite || activating || invalidInvite) return;
     setActivating(true);
     setErrorMsg("");
     try {
       const { data, error } = await supabase.auth.verifyOtp({ type: "invite", token_hash: invite });
-      if (error || !data.session) {
-        setErrorMsg("El enlace no es válido o ya fue usado. Pide una nueva invitación al administrador.");
+      if (["otp_expired", "invite_not_found"].includes(error?.code)) {
+        setInvalidInvite(true);
+        setErrorMsg("La invitación venció o ya fue utilizada.");
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+        return;
+      }
+      if (error || !data?.session) {
+        setErrorMsg("No pudimos validar la invitación. Vuelve a intentarlo.");
         return;
       }
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
@@ -121,20 +141,37 @@ export default function ResetPassword() {
 
           {!ready && invite !== null ? (
             <>
-              <p style={{ fontSize: "13px", color: "#94a3b8", margin: "16px 0" }}>
-                Acepta la invitación para crear tu contraseña.
-              </p>
-              <button type="button" onClick={handleActivate} disabled={activating || !invite}
-                style={{ border: 0, borderRadius: "8px", padding: "12px 20px", color: "white", background: "#08785a", fontWeight: 700 }}>
-                {activating ? "Validando invitación…" : "Aceptar invitación"}
-              </button>
+              {!invalidInvite && invite && (
+                <>
+                  <p style={{ fontSize: "13px", color: "#94a3b8", margin: "16px 0" }}>
+                    Acepta la invitación para crear tu contraseña.
+                  </p>
+                  <button type="button" onClick={handleActivate} disabled={activating}
+                    style={{ border: 0, borderRadius: "8px", padding: "12px 20px", color: "white", background: "#08785a", fontWeight: 700 }}>
+                    {activating ? "Validando invitación…" : "Aceptar invitación"}
+                  </button>
+                </>
+              )}
               {(errorMsg || !invite) && <p role="alert" style={{ color: "#fca5a5", fontSize: "13px" }}>{errorMsg || "El enlace está incompleto."}</p>}
+              {(errorMsg || !invite) && (
+                <>
+                  <p style={{ fontSize: "13px", color: "#94a3b8" }}>
+                    Si ya aceptaste la invitación, usa «¿Olvidaste tu contraseña?» en el ingreso. Si aún no la aceptaste, pide al administrador que te reenvíe la invitación y abre el correo más reciente.
+                  </p>
+                  <a href="/admin-maquinaria" style={{ color: "#6ee7b7", fontSize: "14px" }}>Ir al ingreso de LukeEquipos</a>
+                </>
+              )}
             </>
-          ) : !ready ? (
+          ) : !ready && checkingRecovery ? (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "12px", padding: "16px 0" }}>
               <Loader2 className="animate-spin" size={28} style={{ color: "#ff303e" }} />
               <p style={{ fontSize: "13px", color: "#94a3b8" }}>Validando el link de recuperación…</p>
             </div>
+          ) : !ready ? (
+            <>
+              <p role="alert" style={{ fontSize: "13px", color: "#fca5a5" }}>El enlace de recuperación no está disponible. Pide uno nuevo desde el ingreso.</p>
+              <a href="/admin-maquinaria" style={{ color: "#6ee7b7", fontSize: "14px" }}>Ir al ingreso de LukeEquipos</a>
+            </>
           ) : doneMsg ? (
             <p style={{ fontSize: "13px", color: "#4ade80", marginTop: "16px" }}>{doneMsg}</p>
           ) : (

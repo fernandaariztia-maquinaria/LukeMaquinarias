@@ -18,6 +18,12 @@ export function createBrowserClient() {
 
   browserClient = createClient(url, key, {
     db: { schema: "maquinaria" },
+    global: {
+      fetch: (input, options) =>
+        typeof input === "string" && input.endsWith("/auth/v1/verify") && options?.method === "POST" && !options.signal
+          ? fetch(input, { ...options, signal: AbortSignal.timeout(12000) })
+          : fetch(input, options),
+    },
   });
 
   return browserClient;
